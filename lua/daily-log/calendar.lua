@@ -151,8 +151,8 @@ local function redraw(a)
     vim.fn.winrestview({ topline = 1 })
   end
   ui.footer(
-    focus and "  Agenda    j/k move   Space toggle   Enter edit   Tab calendar   Esc close"
-      or "  Calendar    Arrows move   Tab agenda   Enter task   Esc close"
+    focus and "  Agenda    j/k move   Space toggle   Enter edit   Tab calendar   q close"
+      or "  Calendar    Arrows move   Tab agenda   Enter task   q close"
   )
 end
 

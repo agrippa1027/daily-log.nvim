@@ -36,7 +36,7 @@ require("daily-log").setup({ dir = "~/Log" })
 
 ## First entry
 
-1. Run `:Log` and type a note. Press **Esc** to save and return to the buffer you were editing. Dismissing an untouched draft skips the entry.
+1. Run `:Log` and type a note. Press **Esc** to enter normal mode, then **q** to save and return to your previous buffer. Dismissing an untouched draft skips the entry.
 2. Run `:LogTodo tomorrow`, type a task and press **Ctrl-G** to save and open tomorrow's agenda.
 3. Press **t** to jump to today. Tomorrow's task appears under **Next 7 days**. Press **Tab**, move to the task with **j** or **k**, then press **Space** to complete it.
 
@@ -67,12 +67,13 @@ These bindings apply inside the Daily Log window.
 | `j` / `k` on a row | Move down or up |
 | Space / Enter on a row | Toggle a task or open its source line |
 | `r` | Refresh from disk |
+| `q` | Close the agenda |
 
 A dot marks a day with an open task or plan. With mouse support enabled, click a date to select it, double-click to add a task, or click a checkbox to toggle it.
 
 | In a note | Action |
 | --- | --- |
-| Esc | Save and close |
+| Esc | Leave insert or visual mode and keep the note open |
 | Ctrl-S | Save in place |
 | Ctrl-G | Save and open the agenda for this date |
 | Ctrl-C | Leave insert mode for normal Vim editing |

@@ -56,7 +56,7 @@ function M.footer(message)
   else
     local width = api.nvim_win_get_width(win)
     if width < vim.fn.strdisplaywidth(message) then
-      message = "  Esc  Save & close  "
+      message = "  q  Save & close  "
     end
     api.nvim_win_set_config(
       win,

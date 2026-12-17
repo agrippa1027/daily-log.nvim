@@ -68,7 +68,6 @@ local function show(lines, writable, title)
     api.nvim_buf_delete(old, { force = true })
   end
   editor = nil
-  ui.bind({ "n", "i", "x" }, "<Esc>", dismiss)
   ui.bind("n", "q", dismiss)
   if opts.standalone then
     ui.bind({ "n", "i", "x" }, "<F12>", dismiss)
@@ -94,9 +93,9 @@ local function edit(mode, day, entry)
   if #note.lines > api.nvim_win_get_height(win) then
     vim.cmd("normal! zz")
   end
-  local help = "  Ctrl-S save   Ctrl-G agenda   Esc save & close  "
+  local help = "  Ctrl-S save   Ctrl-G agenda   q save & close  "
   if opts.standalone then
-    help = "  " .. day .. "  Ctrl-S save   Ctrl-G agenda   Esc / Cmd-W save & close  "
+    help = "  " .. day .. "  Ctrl-S save   Ctrl-G agenda   q / Cmd-W save & close  "
   end
   ui.footer(help)
   api.nvim_create_autocmd("BufWriteCmd", {
@@ -150,7 +149,7 @@ local function open(mode, query)
     and (not win or not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= editor.buf)
   then
     win = ui.show(editor.buf, nil, "Recovered draft   " .. editor.day, opts.standalone)
-    ui.footer("  Esc save & close   :SaveCopy keep a separate draft  ")
+    ui.footer("  q save & close   :SaveCopy keep a separate draft  ")
     return
   end
   save()
