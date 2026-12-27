@@ -23,6 +23,189 @@ local function keys(input)
   api.nvim_feedkeys(api.nvim_replace_termcodes(input, true, false, true), "mx", false)
 end
 
+local function project_checks()
+  local resolve = require("daily-log.projects").resolve
+  local journal = dir .. "/Journal"
+  local first, second = dir .. "/one/app", dir .. "/two/app"
+  vim.fn.mkdir(first .. "/.git", "p")
+  vim.fn.mkdir(first .. "/src", "p")
+  vim.fn.mkdir(second .. "/.git", "p")
+  log.setup({ dir = journal })
+
+  -- The editing buffer and the window cwd belong to different, identically named projects.
+  vim.cmd.new()
+  vim.cmd.lcd(vim.fn.fnameescape(second))
+  local second_log = resolve(journal).dir
+  api.nvim_buf_set_name(0, first .. "/src/main.lua")
+  local first_log = resolve(journal).dir
+  assert(first_log ~= second_log)
+  local today = dates.resolve("today") .. ".md"
+  local tomorrow = dates.resolve("tomorrow") .. ".md"
+  local function visible(text)
+    return table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find(text, 1, true)
+  end
+
+  vim.cmd.ProjectLog()
+  press("q")
+  assert(not vim.uv.fs_stat(journal))
+  vim.cmd("LogTodo tomorrow")
+  api.nvim_set_current_line("- [ ] Global task")
+  vim.cmd("ProjectTodo tomorrow")
+  eq(api.nvim_get_current_line(), "- [ ] ")
+  eq(vim.b.daily_log_project, vim.fs.normalize(vim.uv.fs_realpath(first)))
+  api.nvim_set_current_line("- [ ] App task")
+  press("<C-g>")
+  press("r")
+  assert(visible("App task") and not visible("Global task"))
+  press("<Tab>")
+  press("<Space>")
+  press("<CR>")
+  eq(api.nvim_get_current_line(), "- [x] App task")
+  api.nvim_set_current_line("- [x] Updated task")
+  press("<C-g>")
+  press("s")
+  eq(vim.b.daily_log_project, nil)
+  assert(visible("Global task") and not visible("Updated task"))
+  press("o")
+  eq(api.nvim_buf_get_name(0), "daily-log://" .. tomorrow)
+  press("<C-g>")
+  press("s")
+  press("L")
+  api.nvim_set_current_line("Tomorrow's project note")
+  press("q")
+  assert(vim.tbl_contains(vim.fn.readfile(first_log .. "/" .. tomorrow), "- [x] Updated task"))
+  assert(vim.tbl_contains(vim.fn.readfile(journal .. "/" .. tomorrow), "- [ ] Global task"))
+
+  vim.cmd.ProjectLog()
+  api.nvim_set_current_line("Project decision")
+  -- Invoking from a new tab should save the first draft and stay in the new tab.
+  vim.cmd.tabnew()
+  local source = api.nvim_get_current_win()
+  api.nvim_buf_set_name(0, second .. "/main.lua")
+  vim.cmd.ProjectAgenda()
+  eq(api.nvim_get_current_tabpage(), api.nvim_win_get_tabpage(source))
+  eq(vim.b.daily_log_dir, second_log)
+  assert(not visible("Project decision"))
+  press("q")
+  eq(api.nvim_get_current_win(), source)
+  vim.cmd.tabclose()
+  vim.cmd.ProjectToday()
+  eq(api.nvim_get_current_line(), "Project decision")
+  press("<C-g>")
+  assert(visible("Project decision") and not visible("Tomorrow's project note"))
+  press("<Tab>")
+  press("<Space>")
+  press("<CR>")
+  eq(api.nvim_get_current_line(), "Project decision")
+  vim.cmd("ProjectPlan tomorrow")
+  api.nvim_set_current_line("- 11:30 Design")
+  vim.cmd("ProjectAgenda tomorrow")
+  assert(visible("11:30 Design") and visible("Tomorrow's project note"))
+  press("H")
+  assert(api.nvim_get_current_line():find("Tomorrow's project note", 1, true))
+  press("j")
+  assert(api.nvim_get_current_line():find("Project decision", 1, true))
+  press("o")
+  eq(api.nvim_get_current_line(), "Tomorrow's project note")
+  press("<C-g>")
+  press("h")
+  press("o")
+  eq(api.nvim_get_current_line(), "Project decision")
+  press("q")
+
+  -- A recovered draft still belongs to the original project after changing buffers.
+  vim.cmd.ProjectLog()
+  api.nvim_set_current_line("Recovered in first app")
+  api.nvim_win_close(0, true)
+  vim.cmd.enew()
+  vim.cmd.ProjectAgenda()
+  eq(api.nvim_get_current_line(), "Recovered in first app")
+  press("q")
+  assert(vim.tbl_contains(vim.fn.readfile(first_log .. "/" .. today), "Recovered in first app"))
+  assert(not vim.uv.fs_stat(second_log))
+
+  log.setup({ dir = journal, default_scope = "project" })
+  vim.cmd("LogTodo tomorrow")
+  api.nvim_set_current_line("- [ ] Second task")
+  vim.cmd("Agenda tomorrow")
+  assert(visible("Second task") and not visible("Updated task") and not visible("Global task"))
+  press("q")
+  assert(vim.tbl_contains(vim.fn.readfile(second_log .. "/" .. tomorrow), "- [ ] Second task"))
+
+  -- A failed save while switching scope keeps the draft and its copy in the second project.
+  log.setup({ dir = journal })
+  vim.cmd.ProjectLog()
+  api.nvim_set_current_line("Keep this draft")
+  vim.fn.writefile({ "External edit" }, second_log .. "/" .. today)
+  vim.cmd("silent Agenda")
+  eq(api.nvim_get_current_line(), "Keep this draft")
+  assert(vim.bo.modified)
+  vim.cmd("silent SaveCopy")
+  press("q")
+  eq(vim.fn.readfile(second_log .. "/" .. today), { "External edit" })
+  local copies = vim.fn.globpath(second_log, "*-draft-*.md", false, true)
+  eq(#copies, 1)
+  assert(vim.tbl_contains(vim.fn.readfile(copies[1]), "Keep this draft"))
+  assert(not vim.uv.fs_stat(journal .. "/" .. today))
+  api.nvim_win_close(0, true)
+end
+
+local function history_checks()
+  local root = dir .. "/A long project name with 日本語"
+  vim.fn.mkdir(root .. "/src", "p")
+  vim.fn.writefile({}, root .. "/workspace.toml")
+  vim.cmd.new()
+  vim.cmd.lcd(vim.fn.fnameescape(root .. "/src"))
+  log.setup({ dir = dir, project_markers = { "workspace.toml" } })
+  local day = "2024-01-12"
+  vim.cmd("ProjectAgenda " .. day)
+  eq(vim.b.daily_log_project, vim.uv.fs_realpath(root))
+  local folder = vim.b.daily_log_dir
+  vim.fn.mkdir(folder, "p")
+  vim.fn.writefile({
+    "## Log",
+    "### 08:00",
+    "Oldest",
+    "### 09:00",
+    "Design",
+    "### 10:00",
+    "Review",
+    "### 11:00",
+    "Lunch",
+    "### 12:00",
+    "Testing",
+    "### 13:00",
+    "",
+    "Shipped",
+    "Second line",
+    "```md",
+    "### 14:00",
+    "Example",
+    "```",
+    "### 15:00",
+    "## Other",
+    "Outside the log",
+  }, folder .. "/" .. day .. ".md")
+  press("r")
+  local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  assert(text:find("Design") and not text:find("Oldest") and not text:find("Example"))
+  assert(not text:find("Outside the log") and not text:find("Second line"))
+  press("H")
+  local columns = vim.o.columns
+  vim.o.columns = 36
+  vim.cmd("doautocmd VimResized")
+  assert(api.nvim_get_current_line():find("13:00  Shipped", 1, true))
+  press("<CR>")
+  eq(api.nvim_get_current_line(), "Shipped")
+  local title = api.nvim_win_get_config(0).title[1][1]
+  assert(title:find("Project") and title:find(day, 1, true))
+  assert(vim.fn.strdisplaywidth(title) <= api.nvim_win_get_width(0))
+  vim.o.columns = columns
+  vim.cmd("doautocmd VimResized")
+  press("q")
+  api.nvim_win_close(0, true)
+end
+
 local function run()
   local source = api.nvim_get_current_win()
   local original = api.nvim_get_current_buf()
@@ -111,6 +294,8 @@ local function run()
   press("q")
   eq(api.nvim_get_current_buf(), original)
   eq(vim.fn.maparg("<Space>", "n"), "")
+  project_checks()
+  history_checks()
 end
 local ok, err = xpcall(run, debug.traceback)
 vim.fn.delete(dir, "rf")

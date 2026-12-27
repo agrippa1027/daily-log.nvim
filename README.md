@@ -1,14 +1,18 @@
 # daily-log.nvim
 
-Capture a thought with `:Log`, schedule a task with `:LogTodo tomorrow`, and see the week in `:Agenda`. Every entry lives in a dated Markdown file. Checking off a task in the agenda updates its original line.
+Capture a thought with `:Log`, schedule a task with `:LogTodo tomorrow`, and see the week in **`:Agenda`**. Press **+** in the agenda to create a project by name. Each journal keeps its own dated Markdown files. Checking off a task updates its original line.
 
-This initial version was vibe-coded with OpenAI Codex using **GPT-6.3 Astra** (`gpt-6.3-astra`).
+![Daily Log agenda with today's plans and tasks, open work, recent entries and a calendar](media/agenda.png)
 
-## Demo
+When the agenda is at least 74 columns wide, the calendar sits to the right of your entries. In narrower windows it moves above them. Press **?** for shortcuts, then **?** or **Esc** to return to the same row.
 
-[![Neovim demo showing how to check off a task, plan tomorrow and log a timestamped entry](media/daily-log.gif)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
+Daily Log leaves your Neovim colorscheme in place. It uses the Hubbamax palette for dark backgrounds and switches to a light palette for light backgrounds. If you use Hubbamax with transparency enabled, Daily Log honors that setting.
 
-[Watch the 25-second video (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
+## Add a project by name
+
+1. In `:Agenda`, press **+**, type a name like `House repairs`, and press **Enter**. You can also run `:LogProjectAdd House repairs`. A name is all you need.
+2. Press **a** for a task, **p** for a time block, or **L** for a log entry. **Ctrl-G** saves and takes you back to the agenda.
+3. Press **P** to switch journals. Use **↑/↓** or **j/k** and **Enter**, search with **/**, or click a name. **Esc** returns to the same agenda row. Press **s** in a project to return to the global journal.
 
 ## Install
 
@@ -21,7 +25,11 @@ return {
   {
     "agrippa1027/daily-log.nvim",
     main = "daily-log",
-    cmd = { "Log", "Today", "Agenda", "LogTodo", "LogPlan" },
+    cmd = {
+      "Log", "Today", "Agenda", "LogTodo", "LogPlan",
+      "LogProjects", "LogProjectAdd",
+      "ProjectLog", "ProjectToday", "ProjectAgenda", "ProjectTodo", "ProjectPlan",
+    },
     opts = { dir = "~/Log" },
   },
 }
@@ -40,15 +48,49 @@ require("daily-log").setup({ dir = "~/Log" })
 2. Run `:LogTodo tomorrow`, type a task and press **Ctrl-G** to save and open tomorrow's agenda.
 3. Press **t** to jump to today. Tomorrow's task appears under **Next 7 days**. Press **Tab**, move to the task with **j** or **k**, then press **Space** to complete it.
 
+New entries show a prompt until you start typing. Prompts and save indicators stay out of your files. Heading markers appear when you move the cursor onto a heading.
+
+![A daily Markdown note in Hubbamax with the active task highlighted](media/daily-note.png)
+
+## Use the current folder as a project
+
+Open a file in your project and run **`:ProjectAgenda`**. The title shows the project name. For quick capture, run **`:ProjectTodo tomorrow`** or **`:ProjectLog`** directly.
+
+Daily Log looks up from the current file for the nearest `.git` or `.hg` file or directory. An unnamed or special buffer starts from the window's working directory. Without a marker, Daily Log uses the working directory for files inside it and the file's parent for files outside it. The project stays fixed while you navigate the Daily Log window.
+
+In regular Neovim, `:Log`, `:Today`, `:Agenda`, `:LogTodo` and `:LogPlan` use the global journal by default. To make them follow the current folder, set `default_scope` to `"project"`. You can also customize the root markers. This setup treats a nested package as its own project.
+
+```lua
+require("daily-log").setup({
+  dir = "~/Log",
+  default_scope = "project",
+  project_markers = { ".git", ".hg", "package.json" },
+})
+```
+
+With lazy.nvim, put these options in `opts`. If upgrading an existing lazy-loaded spec, update `cmd` using the full list above.
+
+## Standalone window
+
+In a dedicated Neovim window, Daily Log remembers your chosen project across launches, even when a keyboard shortcut starts Neovim in your home directory. **Ctrl-P** saves the current note and opens the project list. Choose **Global journal** to make future captures global again.
+
+![Standalone agenda with a full-height calendar sidebar and project shortcuts](media/standalone.png)
+
+In your launcher, put the plugin on `runtimepath` and pass `standalone = true` and an `on_close` callback to `setup`. This also works with `--noplugin`.
+
+For an edge-to-edge sidebar, set `vim.opt.cmdheight = 0` and `vim.opt.laststatus = 2` in the launcher's Neovim config. The command line appears on demand and the shortcut bar stays visible. In Ghostty, pass `--window-padding-color=extend-always` to extend the sidebar color through the window padding.
+
 ## Commands
 
-| Command | Opens |
-| --- | --- |
-| `:Log` | Today's log in insert mode with a local `HH:MM` timestamp |
-| `:Today` | Today's latest entry in normal mode |
-| `:Agenda [date]` | A calendar, the selected day's entries, unfinished work from earlier days and the next seven days |
-| `:LogTodo [date]` | A new Markdown checkbox |
-| `:LogPlan [date]` | A blank plan item, ready for a time block such as `14:00–15:00 Review` |
+`:LogProjects [date]` opens the journal picker. `:LogProjectAdd [name]` creates or reopens a named project. Leaving out the name opens a prompt.
+
+| Default journal | Current project | Opens |
+| --- | --- | --- |
+| `:Log` | `:ProjectLog` | Today's log in insert mode with a local `HH:MM` timestamp |
+| `:Today` | `:ProjectToday` | Today's latest entry in normal mode |
+| `:Agenda [date]` | `:ProjectAgenda [date]` | A calendar, the day's tasks and plans, unfinished work and the next seven days |
+| `:LogTodo [date]` | `:ProjectTodo [date]` | A new Markdown checkbox |
+| `:LogPlan [date]` | `:ProjectPlan [date]` | A blank plan item for a time block such as `14:00–15:00 Review` |
 
 Dates default to today. Use `today`, `tomorrow`, a weekday such as `fri` or `Friday`, or an ISO date such as `2026-12-18`. A weekday matches the next occurrence including today.
 
@@ -56,14 +98,19 @@ Dates default to today. Use `today`, `tomorrow`, a weekday such as `fri` or `Fri
 
 These bindings apply inside the Daily Log window.
 
-| In the calendar | Action |
+| In the agenda | Action |
 | --- | --- |
 | Arrows or `h j k l` | Move by day or week |
 | `[` / `]` | Previous or next month |
 | `t` / `g` | Go to today or enter a date |
-| Enter or `a` | Add a task |
+| Enter on a date or `a` | Add a task |
+| `L` | Write a timestamped log entry for the selected day |
 | `p` / `o` | Add a plan item or open the day |
-| Tab | Switch between the calendar and agenda rows |
+| `P` / `+` | Choose a journal or create a project |
+| `s` | Switch journals and keep the date. Opens the picker if no project is available |
+| `H` / `G` | Jump to recent logs or the last entry |
+| Tab | Switch between the calendar and the last focused agenda row |
+| `?` / Esc | Show shortcuts or return from help. Esc on an entry returns to the calendar |
 | `j` / `k` on a row | Move down or up |
 | Space / Enter on a row | Toggle a task or open its source line |
 | `r` | Refresh from disk |
@@ -71,18 +118,27 @@ These bindings apply inside the Daily Log window.
 
 A dot marks a day with an open task or plan. With mouse support enabled, click a date to select it, double-click to add a task, or click a checkbox to toggle it.
 
+**Recent logs** shows up to five timestamped entries on or before the selected day. Press **Enter** on a preview to edit the original line.
+
 | In a note | Action |
 | --- | --- |
 | Esc | Leave insert or visual mode and keep the note open |
-| Ctrl-S | Save in place |
-| Ctrl-G | Save and open the agenda for this date |
+| Ctrl-S | Save in place and set an undo checkpoint |
+| Ctrl-G | Save and return to the agenda. Entries opened from a row return to the original date and row when possible |
+| Ctrl-P in standalone mode | Save and choose a project |
+| Enter in task capture | Start another task. Enter again on the empty checkbox to end the list |
 | Ctrl-C | Leave insert mode for normal Vim editing |
 | Space in normal mode | Toggle the checkbox on the current line |
 | `q` in normal mode | Save and close |
 
 ## Files and conflicts
 
-Daily Log reads `YYYY-MM-DD.md` files directly in the configured directory. It skips fenced code examples and shows checklist items from anywhere in a daily note. Time blocks are plain text. An example day looks like this.
+Global notes live in `<dir>/YYYY-MM-DD.md`. Each project has a separate directory under `<dir>/projects/`. Run `:echo b:daily_log_dir` inside Daily Log to see the active journal folder.
+
+- Named projects use the name you enter. Reusing a name with different capitalization opens the same journal. A hidden `.name` file stores the label. Standalone mode remembers your choice in `projects/.selected`.
+- Folder-based projects use the resolved folder path. Two folders called `app` have separate histories. Moving or renaming a folder changes its ID. A named project and a folder with the same name are separate journals.
+
+The agenda collects checkboxes throughout the note and skips YAML frontmatter and fenced code blocks. Time blocks are plain text. An example day looks like this.
 
 ```markdown
 # 18th December 2026
@@ -103,12 +159,16 @@ Daily Log reads `YYYY-MM-DD.md` files directly in the configured directory. It s
 Simplified the date picker.
 ```
 
-If a file changes on disk while you're editing, the plugin keeps your draft open. Use `:SaveCopy` in normal mode to save it alongside the original as `YYYY-MM-DD-draft-*.md`. Compare the files before continuing. The agenda ignores draft copies.
+If a file changes on disk while you're editing, the plugin keeps your draft open. Use `:SaveCopy` in normal mode to save it alongside the original as `YYYY-MM-DD-draft-*.md`. Compare the files before continuing. The agenda ignores draft copies. If a task changes while you're in the agenda, refresh with **r** before trying again.
 
 ## Development
 
 Run the checks from the repository root. They use a temporary directory.
 
 ```sh
-nvim --headless -u NONE -i NONE -n -l tests/run.lua
+for suite in tests/*.lua; do
+  nvim --headless --noplugin -u NONE -i NONE -n -l "$suite" || exit 1
+done
 ```
+
+The initial version was vibe-coded with OpenAI Codex using **GPT-6.3 Astra** (`gpt-6.3-astra`). [Watch the original 25-second demo (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4).

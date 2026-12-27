@@ -2,6 +2,7 @@ local uv = vim.uv
 local dates = require("daily-log.dates")
 local M = {}
 local bom = "\239\187\191"
+local stale_agenda = "Day changed. Refresh the agenda with r."
 
 local function read(path)
   local file, message, code = io.open(path, "rb")
@@ -42,21 +43,32 @@ local function check_buffer(path)
   return id
 end
 
-local function write(path, lines, original, copy)
+local function write(path, lines, original, action)
+  local copy = action == "copy"
+  local changed = action == "toggle" and stale_agenda
+    or "Day changed on disk. Use :SaveCopy to keep your draft."
   local buf = copy and -1 or check_buffer(path)
   local file = uv.fs_realpath(path) or path
   if not copy and not original and uv.fs_lstat(path) then
     error("The file appeared on disk. Use :SaveCopy to keep your draft.", 0)
   end
   local directory = vim.fs.dirname(file)
-  vim.fn.mkdir(directory, "p", 448)
+  local mode
+  if original then
+    local stat, message, code = uv.fs_stat(file)
+    if not stat then
+      error(code == "ENOENT" and changed or message, 0)
+    end
+    mode = stat.mode % 512
+  else
+    vim.fn.mkdir(directory, "p", 448)
+  end
   local data = encode(lines, original)
   local fd, tmp = uv.fs_mkstemp(vim.fs.joinpath(directory, ".daily-log-XXXXXX"))
   assert(fd, tmp)
   local ok, err = pcall(function()
-    if original then
-      local stat = assert(uv.fs_stat(file))
-      assert(uv.fs_fchmod(fd, stat.mode % 512))
+    if mode then
+      assert(uv.fs_fchmod(fd, mode))
     end
     local bytes = assert(uv.fs_write(fd, data, 0))
     assert(bytes == #data, "Incomplete write. Your original note was preserved.")
@@ -65,7 +77,7 @@ local function write(path, lines, original, copy)
     if copy then
       file = path:sub(1, -4) .. "-draft-" .. vim.fs.basename(tmp):sub(-6) .. ".md"
     elseif read(file) ~= original then
-      error("Day changed on disk. Use :SaveCopy to keep your draft.", 0)
+      error(changed, 0)
     end
     if original then
       assert(uv.fs_rename(tmp, file))
@@ -87,10 +99,23 @@ local function write(path, lines, original, copy)
   return data, file
 end
 
+-- Only a closed YAML block at the top of the note counts as frontmatter.
+local function body_start(lines)
+  if lines[1] and lines[1]:match("^%-%-%-%s*$") then
+    for i = 2, #lines do
+      if lines[i]:match("^%-%-%-%s*$") or lines[i]:match("^%.%.%.%s*$") then
+        return i + 1
+      end
+    end
+  end
+  return 1
+end
+
 -- Share the fence scanner between section placement and agenda extraction.
 local function scan(lines, visit)
   local fence, start
-  for i, line in ipairs(lines) do
+  for i = body_start(lines), #lines do
+    local line = lines[i]
     local trimmed = line:match("^ ? ? ?(.*)$")
     local run = trimmed:match("^```+") or trimmed:match("^~~~+")
     if fence then
@@ -137,7 +162,13 @@ end
 
 local function ensure_sections(lines)
   local ranges = sections(lines)
-  local at = lines[1]:match("^# ") and 2 or 1
+  local at = body_start(lines)
+  while lines[at] and not lines[at]:find("%S") do
+    at = at + 1
+  end
+  if lines[at] and lines[at]:match("^# ") then
+    at = at + 1
+  end
   while lines[at] and not lines[at]:find("%S") do
     at = at + 1
   end
@@ -174,7 +205,7 @@ function M.draft(directory, mode, day, entry)
   check_buffer(path)
   local data = read(path)
   if entry and entry.revision ~= data then
-    error("Day changed. Refresh the agenda with r.", 0)
+    error(stale_agenda, 0)
   end
   local lines = decode(data)
   local row
@@ -203,23 +234,33 @@ function M.draft(directory, mode, day, entry)
   return { path = path, day = day, revision = data, lines = lines, line = math.max(1, row) }
 end
 
-function M.save(note, lines)
-  note.revision = write(note.path, lines, note.revision)
+function M.save(note, lines, action)
+  note.revision = write(note.path, lines, note.revision, action)
   note.lines = lines
 end
 
 function M.copy(note, lines)
-  local _, path = write(note.path, lines, nil, true)
+  local _, path = write(note.path, lines, nil, "copy")
   return path
 end
 
 local function extract(data)
-  local items = {}
-  local section
+  local items, logs = {}, {}
+  local section, stamp
   scan(decode(data), function(number, line, level, heading)
     if level then
-      section = heading
+      section, stamp = heading, nil
       return
+    end
+    -- A preview links to the first line of text under a capture timestamp.
+    -- The shared scanner keeps fenced examples out of both lists.
+    if section == "Log" then
+      if line:match("^ ? ? ?###%s") then
+        stamp = line:match("^ ? ? ?###%s+(%d%d:%d%d)%s*$")
+      elseif stamp and line:find("%S") then
+        table.insert(logs, { kind = "log", time = stamp, text = vim.trim(line), line = number })
+        stamp = nil
+      end
     end
     local mark, text = line:match("^%s*[-+*]%s+%[([ xX])%]%s+(.+)")
     if mark and text:find("%S") then
@@ -234,7 +275,7 @@ local function extract(data)
       )
     end
   end)
-  return items
+  return items, logs
 end
 
 function M.agenda(directory)
@@ -248,7 +289,8 @@ function M.agenda(directory)
       local path = vim.fs.joinpath(directory, name)
       local data = read(path)
       if data then
-        days[day] = { path = path, revision = data, items = extract(data) }
+        local items, logs = extract(data)
+        days[day] = { path = path, revision = data, items = items, logs = logs }
       end
     end
   end
@@ -262,7 +304,7 @@ function M.toggle(note, index)
   end)
   assert(n == 1, "The selected row is not a task.")
   lines[index] = value
-  M.save(note, lines)
+  M.save(note, lines, "toggle")
 end
 
 return M

@@ -1,37 +1,122 @@
 local api = vim.api
 local M = {}
-local palette = {
-  Normal = { fg = "#bcbcbc", bg = "#1c1c1c" },
-  Status = { fg = "#bcbcbc", bg = "#262626" },
-  Visual = { fg = "#1c1c1c", bg = "#87afaf" },
-  Title = { fg = "#87afaf", bold = true },
-  Muted = { fg = "#909090" },
-  Day = { fg = "#1c1c1c", bg = "#87afaf", bold = true },
-  Today = { fg = "#d7af87", bold = true },
-  Plan = { fg = "#5fafd7" },
-  Todo = { fg = "#87d787" },
-  Past = { fg = "#d7af87" },
-  Done = { fg = "#888888" },
-  Mark = { fg = "#af87af", bold = true },
-  Focus = { fg = "#dadada", bg = "#303030", bold = true },
-}
 
+-- Read the active theme without requiring it or changing the editor's colorscheme.
+-- Keep the same RGB and indexed colors available in a minimal Neovim session.
 local function colors()
-  for name, attrs in pairs(palette) do
-    api.nvim_set_hl(0, "DailyLog" .. name, vim.tbl_extend("force", attrs, { default = true }))
+  local hubbamax = vim.g.colors_name == "hubbamax"
+  local palette = hubbamax and package.loaded["hubbamax.palette"] or {}
+  local base, accent = palette.base or {}, palette.accent or {}
+  local light = not hubbamax and vim.o.background == "light"
+  -- Resolving links while a float is focused can return its local winhighlight.
+  local transparent = hubbamax and not api.nvim_get_hl(0, { name = "Normal" }).bg
+  local function color(installed, rgb, index, pale, light_index)
+    if light then
+      return { gui = pale, cterm = light_index }
+    end
+    return installed or { gui = rgb, cterm = index }
   end
+
+  local bg = color(base.bg, "#1c1c1c", 234, "#fafbfc", 255)
+  local fg = color(base.fg, "#bcbcbc", 250, "#212b3c", 235)
+  local panel = color(base.gray1, "#262626", 235, "#eef2f6", 254)
+  local focus = color(base.gray3, "#3a3a3a", 237, "#dbe9f6", 153)
+  local dim = color(base.gray5, "#767676", 243, "#68788b", 242)
+  local muted = color(base.gray6, "#9e9e9e", 247, "#526175", 240)
+  local bright = color(base.gray8, "#dadada", 253, "#212b3c", 235)
+  local teal = color(accent.cyan_light, "#87afaf", 109, "#006d5c", 23)
+  local gold = color(accent.yellow_bright, "#d7af87", 180, "#965108", 94)
+  local blue = color(accent.blue_bright, "#5fafd7", 74, "#285da3", 25)
+  local green = color(accent.green_light, "#87d787", 114, "#006d5c", 22)
+  local purple = color(accent.purple, "#af87af", 139, "#6944a1", 55)
+
+  local function set(name, foreground, background, attrs)
+    attrs = attrs or {}
+    attrs.default = true
+    if foreground then
+      attrs.fg, attrs.ctermfg = foreground.gui, foreground.cterm
+    end
+    if background then
+      attrs.bg, attrs.ctermbg = background.gui, background.cterm
+    end
+    api.nvim_set_hl(0, "DailyLog" .. name, attrs)
+  end
+  local surface = not transparent and bg
+  set("Normal", fg, surface)
+  set("Panel", nil, panel)
+  set("Status", fg, not transparent and panel)
+  set("Border", dim, surface)
+  set("Visual", bg, teal)
+  set("Title", bright, nil, { bold = true })
+  set("Key", teal, nil, { bold = true })
+  set("Muted", muted)
+  set("Dim", dim)
+  set("Day", bg, teal, { bold = true })
+  set("Today", gold, nil, { bold = true, underline = true })
+  set("Plan", blue)
+  set("Todo", green)
+  set("Past", gold)
+  set("Log", purple)
+  set("Done", muted, nil, { strikethrough = true })
+  set("Mark", teal, nil, { bold = true })
+  set("Focus", nil, focus)
+  set("Line", nil, panel)
 end
 
-local function layout()
-  local width = math.max(1, math.min(96, vim.o.columns - 4))
-  local height = math.max(1, math.min(28, vim.o.lines - vim.o.cmdheight - 4))
+colors()
+api.nvim_create_autocmd("ColorScheme", {
+  group = api.nvim_create_augroup("DailyLogColors", { clear = true }),
+  callback = colors,
+})
+
+-- Clip at a character boundary and account for double-width characters.
+function M.clip(text, width)
+  if width <= 0 then
+    return ""
+  end
+  if vim.fn.strdisplaywidth(text) <= width then
+    return text
+  end
+  local n = width - 1
+  local part
+  repeat
+    part = vim.fn.strcharpart(text, 0, n, true) .. "…"
+    n = n - 1
+  until n < 0 or vim.fn.strdisplaywidth(part) <= width
+  return part
+end
+
+local function title(label, caption, width)
+  if vim.fn.strdisplaywidth(label .. caption) + 7 > width then
+    caption = caption:match("%d%d%d%d%-%d%d%-%d%d$") or caption
+    if label == "Daily Log · Global" then
+      label = "Global"
+    end
+  end
+  local room = width - vim.fn.strdisplaywidth(caption) - 7
+  if room < 11 and label:find("^Project · ") then
+    label = label:gsub("^Project · ", "")
+  end
+  if room < 4 then
+    return " " .. M.clip(label, width - 2) .. " "
+  end
+  return "  " .. M.clip(label, room) .. "   " .. caption .. "  "
+end
+
+local function layout(buf, label, caption)
+  local note = vim.bo[buf].buftype == "acwrite"
+  local width = math.max(1, math.min(note and 82 or 106, vim.o.columns - 4))
+  local rows = note and math.max(15, math.min(26, api.nvim_buf_line_count(buf) + 3)) or 22
+  local height = math.max(1, math.min(rows, vim.o.lines - vim.o.cmdheight - 4))
   return {
     relative = "editor",
     width = width,
     height = height,
     row = math.max(0, math.floor((vim.o.lines - vim.o.cmdheight - height - 2) / 2)),
     col = math.max(0, math.floor((vim.o.columns - width - 2) / 2)),
-    border = "single",
+    border = "rounded",
+    title = title(label, caption, width - (note and 2 or 0)),
+    title_pos = "left",
   }
 end
 
@@ -45,64 +130,97 @@ function M.guard(fn)
   end
 end
 
-function M.bind(mode, key, fn)
-  vim.keymap.set(mode, key, M.guard(fn), { buffer = true, silent = true, nowait = true })
+function M.bind(mode, key, fn, desc)
+  vim.keymap.set(
+    mode,
+    key,
+    M.guard(fn),
+    { buffer = true, silent = true, nowait = true, desc = desc }
+  )
 end
 
-function M.footer(message)
+function M.on_resize(callback)
   local win = api.nvim_get_current_win()
-  if api.nvim_win_get_config(win).relative == "" then
-    vim.wo[win].statusline = message:gsub("%%", "%%%%")
-  else
-    local width = api.nvim_win_get_width(win)
-    if width < vim.fn.strdisplaywidth(message) then
-      message = "  q  Save & close  "
+  local buf = api.nvim_get_current_buf()
+  api.nvim_create_autocmd("VimResized", {
+    buffer = buf,
+    callback = function()
+      if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+        api.nvim_win_call(win, callback)
+      end
+    end,
+  })
+end
+
+function M.footer(...)
+  local win = api.nvim_get_current_win()
+  local panel = vim.b.daily_log_panel_width
+  local width = api.nvim_win_get_width(win) - (panel and panel + 1 or 0)
+  local message
+  for _, variant in ipairs({ ... }) do
+    message = variant
+    if vim.fn.strdisplaywidth(message) <= width then
+      break
     end
+  end
+  message = M.clip(message, width)
+  if api.nvim_win_get_config(win).relative == "" then
+    local tail = panel and "%=%#DailyLogBorder#│%#DailyLogPanel#" .. string.rep(" ", panel) or ""
+    vim.wo[win].statusline = message:gsub("%%", "%%%%") .. tail
+  else
     api.nvim_win_set_config(
       win,
-      { footer = { { message, "DailyLogToday" } }, footer_pos = "center" }
+      { footer = { { message, "DailyLogMuted" } }, footer_pos = "center" }
     )
   end
 end
 
-function M.show(buf, win, title, standalone)
-  colors()
+function M.show(buf, win, label, caption, standalone)
   if standalone then
     win = api.nvim_get_current_win()
     api.nvim_win_set_buf(win, buf)
   elseif win and api.nvim_win_is_valid(win) then
     api.nvim_set_current_win(win)
     api.nvim_win_set_buf(win, buf)
-    api.nvim_win_set_config(win, { title = " " .. title .. " " })
+    api.nvim_win_set_config(win, layout(buf, label, caption))
   else
-    local opts = layout()
+    local opts = layout(buf, label, caption)
     opts.style = "minimal"
-    opts.title = " " .. title .. " "
-    opts.title_pos = "center"
     win = api.nvim_open_win(buf, true, opts)
   end
-  vim.wo[win].winhighlight =
-    "Normal:DailyLogNormal,NormalFloat:DailyLogNormal,FloatBorder:DailyLogTitle,FloatTitle:DailyLogTitle,Visual:DailyLogVisual,StatusLine:DailyLogStatus"
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].foldcolumn = "0"
-  vim.wo[win].foldenable = false
-  vim.wo[win].spell = false
-  vim.wo[win].wrap = vim.bo[buf].buftype == "acwrite"
-  vim.wo[win].linebreak = true
-  vim.wo[win].scrolloff = 3
+  local wo = vim.wo[win]
+  local note = vim.bo[buf].buftype == "acwrite"
+  wo.winhighlight = table.concat({
+    "Normal:DailyLogNormal",
+    "NormalFloat:DailyLogNormal",
+    "FloatBorder:DailyLogBorder",
+    "FloatTitle:DailyLogKey",
+    "Visual:DailyLogVisual",
+    "StatusLine:DailyLogStatus",
+    "SignColumn:DailyLogNormal",
+    note and "CursorLine:DailyLogLine" or "CursorLine:DailyLogFocus",
+    "EndOfBuffer:DailyLogNormal",
+  }, ",")
+  wo.number = false
+  wo.relativenumber = false
+  wo.foldcolumn = "0"
+  wo.foldenable = false
+  wo.spell = false
+  wo.list = false
+  wo.wrap = note
+  wo.signcolumn = wo.wrap and "yes:1" or "no"
+  wo.cursorline = wo.wrap
+  wo.cursorlineopt = "line"
+  wo.linebreak = true
+  wo.scrolloff = 3
+  wo.sidescrolloff = 0
   vim.fn.clearmatches()
   if not standalone then
-    api.nvim_create_autocmd("VimResized", {
-      buffer = buf,
-      callback = function()
-        if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
-          api.nvim_win_set_config(win, layout())
-        end
-      end,
-    })
+    M.on_resize(function()
+      api.nvim_win_set_config(win, layout(buf, label, caption))
+    end)
   end
   return win
 end
+
 return M

@@ -2,202 +2,130 @@ local api = vim.api
 local dates = require("daily-log.dates")
 local ui = require("daily-log.ui")
 local notes = require("daily-log.notes")
-local ns = api.nvim_create_namespace("daily-log")
+local view = require("daily-log.agenda_view")
 local M = {}
 
--- A single buffer holds the calendar, the selected day and the task list.
-local function redraw(a)
-  local day, today = a.day, os.date("%Y-%m-%d")
-  local first = day:sub(1, 8) .. "01"
-  local lead = (os.date("*t", dates.time(first)).wday + 5) % 7
-  local lines, marks, entries = {}, {}, {}
-  local function add(text, group)
-    table.insert(lines, text)
-    if group then
-      table.insert(marks, { #lines, 0, #text, group })
-    end
-  end
-  local function span(text, group)
-    local n = #lines[#lines]
-    lines[#lines] = lines[#lines] .. text
-    if group then
-      table.insert(marks, { #lines, n, n + #text, group })
-    end
-  end
-  local function item(record)
-    record.row = #lines + 1
-    table.insert(entries, record)
-    local entry = record.item
-    local icon = ({ plan = "  •  ", task = " [ ] ", done = " [x] " })[entry.kind]
-    add(
-      "  " .. os.date("%a %d %b", dates.time(record.day)) .. "  ",
-      record.day < today and "DailyLogPast" or "DailyLogMuted"
-    )
-    record.checkbox = #lines[#lines] + 2
-    span(
-      icon,
-      ({ plan = "DailyLogPlan", task = "DailyLogTodo", done = "DailyLogDone" })[entry.kind]
-    )
-    span(entry.text:gsub("\t", "  "), entry.kind == "done" and "DailyLogDone" or nil)
-  end
-  local selected, earlier, week = {}, {}, {}
-  local untilDay = dates.shift(day, 7)
-  for _, date in ipairs(a.dates) do
-    for _, entry in ipairs(a.days[date].items) do
-      local rec = { day = date, item = entry }
-      if date == day then
-        table.insert(selected, rec)
-      elseif date < day and date < today and entry.kind == "task" then
-        table.insert(earlier, rec)
-      elseif date > day and date <= untilDay and entry.kind ~= "done" then
-        table.insert(week, rec)
-      end
-    end
-  end
-  local function section(title, group, list)
-    add("")
-    add("  " .. title .. "   " .. #list, group)
-    for _, rec in ipairs(list) do
-      item(rec)
-    end
-  end
-  add("  " .. os.date("%B %Y", dates.time(day)), "DailyLogTitle")
-  span(
-    string.rep(" ", math.max(1, 34 - vim.fn.strdisplaywidth(lines[1])))
-      .. os.date("%A, %d %B", dates.time(day)),
-    "DailyLogToday"
-  )
-  add("  Mo  Tu  We  Th  Fr  Sa  Su", "DailyLogMuted")
-  local side = {
-    { "Enter   Add a task", "DailyLogTodo" },
-    { "p       Plan a time block", "DailyLogPlan" },
-    { "o       Open daily note", "DailyLogTitle" },
-    { "g       Jump to date", "DailyLogMuted" },
-    { "[ ]     Previous / next month", "DailyLogMuted" },
-    { "t       Today     r   Refresh", "DailyLogMuted" },
-  }
-  a.cells = {}
-  local calrow, calcol = 3, 0
-  for w = 0, 5 do
-    add(" ")
-    for col = 0, 6 do
-      local date = dates.shift(first, w * 7 + col - lead)
-      local entry = a.days[date]
-      local group
-      if date == day then
-        group = "DailyLogDay"
-        calrow, calcol = #lines, #lines[#lines] + 1
-      elseif date == today then
-        group = "DailyLogToday"
-      elseif date:sub(1, 7) ~= day:sub(1, 7) then
-        group = "DailyLogMuted"
-      elseif entry then
-        group = "DailyLogTitle"
-      end
-      local dot = " "
-      if entry then
-        for _, v in ipairs(entry.items) do
-          if v.kind ~= "done" then
-            dot = "·"
-            break
-          end
+function M.open(scope, day, show, edit, origin)
+  local days = notes.agenda(scope.dir)
+  local a = { day = day, index = 0, days = days, dates = vim.tbl_keys(days), scope = scope }
+  table.sort(a.dates)
+  local buf = show(scope, { "" }, false, "Agenda")
+  vim.bo.filetype = "dailylogagenda"
+  ui.on_resize(function()
+    view.draw(a)
+  end)
+  -- Scrolling past the final entry exposes unpainted end-of-buffer rows.
+  api.nvim_create_autocmd("WinScrolled", {
+    buffer = buf,
+    callback = function()
+      if a.wide and api.nvim_get_current_buf() == buf then
+        local last = math.max(1, api.nvim_buf_line_count(buf) - api.nvim_win_get_height(0) + 1)
+        if vim.fn.line("w0") > last then
+          vim.fn.winrestview({ topline = last })
         end
       end
-      a.cells[#lines .. "-" .. col] = date
-      span(string.format(" %2d", tonumber(date:sub(9))), group)
-      span(dot, "DailyLogMark")
-    end
-    if api.nvim_win_get_width(0) >= 62 then
-      span("     " .. side[w + 1][1], side[w + 1][2])
-    end
-  end
-  section(
-    day == today and "Today" or os.date("%a %d %b", dates.time(day)),
-    "DailyLogTitle",
-    selected
-  )
-  if #selected == 0 then
-    add("  No tasks or plans yet.", "DailyLogMuted")
-  end
-  if #earlier > 0 then
-    section("Still open from earlier days", "DailyLogPast", earlier)
-  end
-  section("Next 7 days", "DailyLogPlan", week)
-  if #week == 0 then
-    add("  Nothing scheduled.", "DailyLogMuted")
-  end
-  a.entries = entries
-  a.index = math.min(a.index, #entries)
-  local focus = entries[a.index]
-  if focus then
-    table.insert(marks, { focus.row, 0, #lines[focus.row], "DailyLogFocus" })
-  end
-  vim.bo.modifiable = true
-  api.nvim_buf_set_lines(0, 0, -1, false, lines)
-  api.nvim_buf_clear_namespace(0, ns, 0, -1)
-  for _, m in ipairs(marks) do
-    api.nvim_buf_set_extmark(
-      0,
-      ns,
-      m[1] - 1,
-      m[2],
-      { end_col = m[3], hl_group = m[4], priority = m[4] == "DailyLogFocus" and 140 or 110 }
-    )
-  end
-  vim.bo.modifiable = false
-  vim.bo.modified = false
-  api.nvim_win_set_cursor(0, focus and { focus.row, 2 } or { calrow, calcol })
-  if not focus then
-    vim.fn.winrestview({ topline = 1 })
-  end
-  ui.footer(
-    focus and "  Agenda    j/k move   Space toggle   Enter edit   Tab calendar   q close"
-      or "  Calendar    Arrows move   Tab agenda   Enter task   q close"
-  )
-end
+    end,
+  })
 
-function M.open(directory, day, show, edit)
-  local days = notes.agenda(directory)
-  local a = { day = day, index = 0, days = days, dates = vim.tbl_keys(days) }
-  table.sort(a.dates)
-  show({ "" }, false, "Daily Log   Agenda")
-  vim.bo.filetype = "dailylogagenda"
+  -- A search or native motion may move the cursor before CursorMoved fires.
+  -- Resolve every action from the visible row, including the pane in wide mode.
+  local function index_at(row, col)
+    local index = a.by_row[row]
+    if index and (not a.wide or col < a.entries[index].stop) then
+      return index
+    end
+    return 0
+  end
+  local function sync()
+    if a.help or api.nvim_get_current_buf() ~= buf then
+      return
+    end
+    local index = index_at(unpack(api.nvim_win_get_cursor(0)))
+    if index ~= a.index then
+      a.index = index
+      view.focus(a)
+    end
+  end
+  api.nvim_create_autocmd("CursorMoved", { buffer = buf, callback = sync })
+  local function focus(index)
+    local rec = a.entries[index]
+    if not rec and a.index > 0 then
+      a.previous = a.index
+    end
+    a.index = rec and index or 0
+    api.nvim_win_set_cursor(0, rec and { rec.row, 2 } or a.cursor)
+    if not rec then
+      vim.fn.winrestview({ topline = 1 })
+    end
+    view.focus(a)
+  end
   local function choose(date)
-    a.day, a.index = date, 0
-    redraw(a)
+    a.day, a.index, a.previous = date, 0, nil
+    view.draw(a)
   end
   local function reload()
-    a.days = notes.agenda(directory)
+    a.days = notes.agenda(scope.dir)
     a.dates = vim.tbl_keys(a.days)
     table.sort(a.dates)
-    redraw(a)
+    view.draw(a)
   end
   local function move(step)
     if a.index > 0 and math.abs(step) == 7 then
-      a.index = math.max(1, math.min(#a.entries, a.index + step / 7))
-      redraw(a)
+      focus(math.max(1, math.min(#a.entries, a.index + step / 7)))
     else
       choose(dates.shift(a.day, step))
     end
   end
-  local function enter()
+  local function location()
     local rec = a.entries[a.index]
     if rec then
-      edit("read", rec.day, { line = rec.item.line, revision = a.days[rec.day].revision })
+      return {
+        line = rec.item.line,
+        revision = a.days[rec.day].revision,
+        agenda = a.day,
+        source = rec.day,
+        kind = rec.item.kind,
+      }
+    end
+  end
+  local function enter()
+    local entry = location()
+    if entry then
+      edit(scope, "read", entry.source, entry)
     else
-      edit("todo", a.day)
+      edit(scope, "todo", a.day)
     end
   end
   local function toggle()
     local rec = a.entries[a.index]
-    if not rec or rec.item.kind == "plan" then
-      return
+    if rec and rec.checkbox then
+      notes.toggle(a.days[rec.day], rec.item.line)
+      reload()
     end
-    notes.toggle(a.days[rec.day], rec.item.line)
-    reload()
   end
-  local function map(key, fn)
-    ui.bind("n", key, fn)
+  local function help()
+    if a.help then
+      a.index, a.help = a.help, nil
+    else
+      a.help = a.index
+    end
+    view.draw(a)
+  end
+  local actions = {}
+  local function map(key, desc, fn)
+    actions[key] = fn
+    ui.bind("n", key, function()
+      if a.help and key ~= "?" and key ~= "<Esc>" then
+        if key == "j" or key == "<Down>" then
+          vim.cmd("normal! j")
+        elseif key == "k" or key == "<Up>" then
+          vim.cmd("normal! k")
+        end
+        return
+      end
+      sync()
+      fn()
+    end, desc)
   end
   for key, step in pairs({
     h = -1,
@@ -209,71 +137,129 @@ function M.open(directory, day, show, edit)
     ["<Up>"] = -7,
     ["<Down>"] = 7,
   }) do
-    map(key, function()
+    map(key, "Move by day, week or row", function()
       move(step)
     end)
   end
-  map("[", function()
+  map("[", "Previous month", function()
     choose(dates.month(a.day, -1))
   end)
-  map("]", function()
+  map("]", "Next month", function()
     choose(dates.month(a.day, 1))
   end)
-  map("t", function()
-    choose(os.date("%Y-%m-%d"))
+  map("t", "Today", function()
+    choose(dates.resolve())
   end)
-  map("g", function()
+  map("g", "Go to date", function()
     local q = vim.fn.input("Date or weekday: ")
     if q ~= "" then
       choose(dates.resolve(q))
     end
   end)
-  map("r", reload)
-  map("p", function()
-    edit("plan", a.day)
+  map("r", "Refresh from disk", reload)
+  map("s", "Switch journal", function()
+    scope.switch(a.day)
   end)
-  map("a", function()
-    edit("todo", a.day)
+  map("P", "Choose project", function()
+    local origin = location()
+    scope.pick(a.day, function()
+      M.open(scope, a.day, show, edit, origin)
+    end)
   end)
-  map("o", function()
-    edit("latest", a.day)
+  map("+", "Create a named project", function()
+    scope.add(a.day)
   end)
-  map("<Tab>", function()
-    a.index = a.index > 0 and 0 or 1
-    redraw(a)
+  map("H", "Jump to recent logs", function()
+    if a.history then
+      focus(a.history)
+    end
   end)
-  map("<CR>", enter)
-  map("<Space>", toggle)
-  local function click()
+  map("G", "Last entry", function()
+    if vim.v.count > 0 then
+      vim.cmd("normal! " .. vim.v.count .. "G0")
+      sync()
+    else
+      focus(#a.entries)
+    end
+  end)
+  for key, mode in pairs({ a = "todo", p = "plan", L = "capture", o = "latest" }) do
+    map(key, "Open " .. mode, function()
+      edit(scope, mode, a.day)
+    end)
+  end
+  map("<Tab>", "Switch calendar and agenda", function()
+    focus(a.index > 0 and 0 or math.min(a.previous or 1, #a.entries))
+  end)
+  map("<CR>", "Open entry or add task", enter)
+  map("<Space>", "Toggle current task", toggle)
+  map("?", "Show or hide shortcuts", help)
+  map("<Esc>", "Return to calendar", function()
+    if a.help then
+      help()
+    else
+      focus(0)
+    end
+  end)
+
+  -- Only the same date or source record may receive a double-click. A single
+  -- checkbox click can remove a row and put another task under the pointer.
+  local clicked
+  local function click(double)
     local pos = vim.fn.getmousepos()
     if pos.winid ~= api.nvim_get_current_win() or pos.line == 0 then
       return
     end
-    local date =
-      a.cells[pos.line .. "-" .. math.floor((vim.fn.virtcol({ pos.line, pos.column }) - 2) / 4)]
-    if date then
-      choose(date)
+    local col = pos.column - 1
+    local prior = clicked
+    clicked = nil
+    if double then
+      if prior and prior == a.day then
+        edit(scope, "todo", a.day)
+      elseif prior and prior == a.entries[a.index] then
+        enter()
+      end
       return
     end
-    for i, rec in ipairs(a.entries) do
-      if rec.row == pos.line then
-        a.index = i
-        if
-          pos.column >= rec.checkbox
-          and pos.column <= rec.checkbox + 2
-          and rec.item.kind ~= "plan"
-        then
-          toggle()
+    for _, link in ipairs(a.links[pos.line] or {}) do
+      if col >= link.start and col < link.stop then
+        if actions[link.key] then
+          actions[link.key]()
         else
-          redraw(a)
+          clicked = link.key
+          choose(link.key)
         end
         return
       end
     end
+    local index = index_at(pos.line, col)
+    local rec = a.entries[index]
+    if not rec then
+      return
+    end
+    focus(index)
+    if rec.checkbox and pos.column >= rec.checkbox and pos.column <= rec.checkbox + 2 then
+      toggle()
+    else
+      clicked = rec
+    end
   end
-  map("<LeftMouse>", click)
-  map("<2-LeftMouse>", enter)
-  redraw(a)
+  map("<LeftMouse>", "Select date or entry", click)
+  map("<2-LeftMouse>", "Add task or open entry", function()
+    click(true)
+  end)
+  view.draw(a)
+  if origin then
+    for i, rec in ipairs(a.entries) do
+      if
+        rec.day == origin.source
+        and rec.item.line == origin.line
+        and rec.item.kind == origin.kind
+      then
+        focus(i)
+        break
+      end
+    end
+  end
 end
 
 return M
