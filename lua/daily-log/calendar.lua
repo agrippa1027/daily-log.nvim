@@ -8,6 +8,7 @@ local M = {}
 function M.open(scope, day, show, edit, origin)
   local days = notes.agenda(scope.dir)
   local a = { day = day, index = 0, days = days, dates = vim.tbl_keys(days), scope = scope }
+  a.archive = origin and origin.kind == "archived"
   table.sort(a.dates)
   local buf = show(scope, { "" }, false, "Agenda")
   vim.bo.filetype = "dailylogagenda"
@@ -60,7 +61,7 @@ function M.open(scope, day, show, edit, origin)
     view.focus(a)
   end
   local function choose(date)
-    a.day, a.index, a.previous = date, 0, nil
+    a.day, a.index, a.previous, a.archive = date, 0, nil, false
     view.draw(a)
   end
   local function reload()
@@ -102,6 +103,24 @@ function M.open(scope, day, show, edit, origin)
       notes.toggle(a.days[rec.day], rec.item.line)
       reload()
     end
+  end
+  local function archive_task()
+    local rec = a.entries[a.index]
+    if not rec or not rec.button then
+      return
+    end
+    notes.archive(a.days[rec.day], rec.item.line)
+    reload()
+  end
+  local function archive_view()
+    if a.archive then
+      a.index = a.before_archive or 0
+    else
+      a.before_archive, a.index = a.index, 1
+    end
+    a.archive = not a.archive
+    a.previous = nil
+    view.draw(a)
   end
   local function help()
     if a.help then
@@ -170,6 +189,9 @@ function M.open(scope, day, show, edit, origin)
     scope.add(a.day)
   end)
   map("H", "Jump to recent logs", function()
+    if a.archive then
+      archive_view()
+    end
     if a.history then
       focus(a.history)
     end
@@ -192,10 +214,14 @@ function M.open(scope, day, show, edit, origin)
   end)
   map("<CR>", "Open entry or add task", enter)
   map("<Space>", "Toggle current task", toggle)
+  map("x", "Archive or restore task", archive_task)
+  map("A", "Show or hide archived tasks", archive_view)
   map("?", "Show or hide shortcuts", help)
   map("<Esc>", "Return to calendar", function()
     if a.help then
       help()
+    elseif a.archive then
+      archive_view()
     else
       focus(0)
     end
@@ -237,7 +263,9 @@ function M.open(scope, day, show, edit, origin)
       return
     end
     focus(index)
-    if rec.checkbox and pos.column >= rec.checkbox and pos.column <= rec.checkbox + 2 then
+    if rec.button and pos.column >= rec.button and pos.column <= rec.button_end then
+      archive_task()
+    elseif rec.checkbox and pos.column >= rec.checkbox and pos.column <= rec.checkbox + 2 then
       toggle()
     else
       clicked = rec

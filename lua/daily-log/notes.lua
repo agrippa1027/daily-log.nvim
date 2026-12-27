@@ -3,6 +3,7 @@ local dates = require("daily-log.dates")
 local M = {}
 local bom = "\239\187\191"
 local stale_agenda = "Day changed. Refresh the agenda with r."
+local archive_tag = " <!-- daily-log:archived -->"
 
 local function read(path)
   local file, message, code = io.open(path, "rb")
@@ -45,7 +46,7 @@ end
 
 local function write(path, lines, original, action)
   local copy = action == "copy"
-  local changed = action == "toggle" and stale_agenda
+  local changed = action == "agenda" and stale_agenda
     or "Day changed on disk. Use :SaveCopy to keep your draft."
   local buf = copy and -1 or check_buffer(path)
   local file = uv.fs_realpath(path) or path
@@ -245,11 +246,22 @@ function M.copy(note, lines)
 end
 
 local function extract(data)
-  local items, logs = {}, {}
+  local items, logs, archived = {}, {}, {}
   local section, stamp
   scan(decode(data), function(number, line, level, heading)
     if level then
       section, stamp = heading, nil
+      return
+    end
+    local mark, text = line:match("^%s*[-+*]%s+%[([ xX])%]%s+(.+)")
+    -- Archived tasks remain in place, including the original checkbox.
+    -- Exclude them from plan rows and timestamp previews as well.
+    if mark and vim.endswith(line, archive_tag) then
+      table.insert(archived, {
+        kind = "archived",
+        text = vim.trim(text:sub(1, -#archive_tag - 1)),
+        line = number,
+      })
       return
     end
     -- A preview links to the first line of text under a capture timestamp.
@@ -262,7 +274,6 @@ local function extract(data)
         stamp = nil
       end
     end
-    local mark, text = line:match("^%s*[-+*]%s+%[([ xX])%]%s+(.+)")
     if mark and text:find("%S") then
       table.insert(
         items,
@@ -275,7 +286,7 @@ local function extract(data)
       )
     end
   end)
-  return items, logs
+  return items, logs, archived
 end
 
 function M.agenda(directory)
@@ -289,8 +300,9 @@ function M.agenda(directory)
       local path = vim.fs.joinpath(directory, name)
       local data = read(path)
       if data then
-        local items, logs = extract(data)
-        days[day] = { path = path, revision = data, items = items, logs = logs }
+        local items, logs, archived = extract(data)
+        days[day] =
+          { path = path, revision = data, items = items, logs = logs, archived = archived }
       end
     end
   end
@@ -304,7 +316,16 @@ function M.toggle(note, index)
   end)
   assert(n == 1, "The selected row is not a task.")
   lines[index] = value
-  M.save(note, lines, "toggle")
+  M.save(note, lines, "agenda")
+end
+
+function M.archive(note, index)
+  local lines = decode(note.revision)
+  local line = lines[index]
+  assert(line and line:match("^%s*[-+*]%s+%[[ xX]%]%s+%S"), "The selected row is not a task.")
+  lines[index] = vim.endswith(line, archive_tag) and line:sub(1, -#archive_tag - 1)
+    or line .. archive_tag
+  M.save(note, lines, "agenda")
 end
 
 return M

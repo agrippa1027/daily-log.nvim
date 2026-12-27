@@ -2,7 +2,9 @@
 
 Capture a thought with `:Log`, schedule a task with `:LogTodo tomorrow`, and see the week in **`:Agenda`**. Press **+** in the agenda to create a project by name. Each journal keeps its own dated Markdown files. Checking off a task updates its original line.
 
-![Daily Log agenda with today's plans and tasks, open work, recent entries and a calendar](media/agenda.png)
+[![Daily Log demo showing how to add, complete, archive and restore a task](media/daily-log.gif)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
+
+[Watch the 19-second demo (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4) · [View the agenda screenshot](media/agenda.png)
 
 When the agenda is at least 74 columns wide, the calendar sits to the right of your entries. In narrower windows it moves above them. Press **?** for shortcuts, then **?** or **Esc** to return to the same row.
 
@@ -51,6 +53,14 @@ require("daily-log").setup({ dir = "~/Log" })
 New entries show a prompt until you start typing. Prompts and save indicators stay out of your files. Heading markers appear when you move the cursor onto a heading.
 
 ![A daily Markdown note in Hubbamax with the active task highlighted](media/daily-note.png)
+
+## Archive a task
+
+Click **[Archive]** on an open or completed task, or select it with **Tab** and **j/k** and press **x**. The task disappears from the agenda, progress counts and calendar dots. On narrow screens the button reads **[×]**.
+
+Press **A** to see archived tasks across all dates in the current journal. Click **[Restore]** or press **x** to put a task back on its original date with its checkbox unchanged. **Esc** or **A** returns to the agenda.
+
+Daily Log keeps the original Markdown line and appends `<!-- daily-log:archived -->`. Restoring the task removes that marker.
 
 ## Use the current folder as a project
 
@@ -113,6 +123,8 @@ These bindings apply inside the Daily Log window.
 | `?` / Esc | Show shortcuts or return from help. Esc on an entry returns to the calendar |
 | `j` / `k` on a row | Move down or up |
 | Space / Enter on a row | Toggle a task or open its source line |
+| `x` on a task | Archive the task or restore it from the archive |
+| `A` | Open or close the current journal's archive |
 | `r` | Refresh from disk |
 | `q` | Close the agenda |
 
@@ -171,4 +183,4 @@ for suite in tests/*.lua; do
 done
 ```
 
-The initial version was vibe-coded with OpenAI Codex using **GPT-6.3 Astra** (`gpt-6.3-astra`). [Watch the original 25-second demo (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4).
+The initial version was vibe-coded with OpenAI Codex using **GPT-6.3 Astra** (`gpt-6.3-astra`).

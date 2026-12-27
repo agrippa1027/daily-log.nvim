@@ -70,16 +70,29 @@ end
 
 local function agenda(a, width)
   local selected, earlier, week, logs, done, total = split_items(a)
+  local archived = {}
+  for i = #a.dates, 1, -1 do
+    local day = a.dates[i]
+    for _, item in ipairs(a.days[day].archived) do
+      table.insert(archived, { day = day, item = item })
+    end
+  end
+  a.archive_count = #archived
   local rows = {}
   local today = dates.resolve()
   local title = line(rows)
   local date = os.date("%a %d %b", dates.time(a.day))
   local relative = a.day == today and "Today" or a.day == dates.shift(today, 1) and "Tomorrow"
-  span(title, relative or date, "Title")
-  if relative and width >= 37 then
+  if a.archive then
+    span(title, "Archived tasks", "Title")
+    span(title, "  " .. #archived, "Muted")
+  else
+    span(title, relative or date, "Title")
+  end
+  if not a.archive and relative and width >= 37 then
     span(title, "   " .. date, "Muted")
   end
-  if total > 0 then
+  if not a.archive and total > 0 then
     local count = ("%d/%d done"):format(done, total)
     if api.nvim_strwidth(title.text .. count) + 4 <= width then
       align(title, width - #count - 2)
@@ -91,7 +104,9 @@ local function agenda(a, width)
     row.entry = rec
     local item = rec.item
     local text = item.text:gsub("\t", "  ")
-    if rec.day ~= a.day then
+    if a.archive then
+      span(row, rec.day .. "  ", "Muted")
+    elseif rec.day ~= a.day then
       span(
         row,
         os.date("%d %b", dates.time(rec.day)) .. "  ",
@@ -104,13 +119,30 @@ local function agenda(a, width)
       local time, rest = text:match("^(%d%d?:%d%d)%s+(.+)$")
       span(row, time and (time .. " ") or "  •   ", "Plan")
       text = rest or text
-    else
+    elseif item.kind ~= "archived" then
       rec.checkbox = #row.text + 1
       span(row, item.kind == "done" and "[x]" or "[ ]", item.kind == "done" and "Dim" or "Todo")
       span(row, rec.day == a.day and "   " or "  ")
     end
-    local room = width - api.nvim_strwidth(row.text) - 1
-    span(row, ui.clip(text, room), item.kind == "done" and "Done" or nil)
+    local button
+    if rec.checkbox or a.archive then
+      button = a.archive and "[Restore]" or "[Archive]"
+      if width < 35 then
+        button = a.archive and "[↶]" or "[×]"
+      end
+    end
+    local limit = width - 1 - (button and api.nvim_strwidth(button) + 2 or 0)
+    span(
+      row,
+      ui.clip(text, limit - api.nvim_strwidth(row.text)),
+      item.kind == "done" and "Done" or nil
+    )
+    if button then
+      align(row, limit + 1)
+      rec.button = #row.text + 1
+      span(row, button, a.archive and "Key" or "Muted")
+      rec.button_end = #row.text
+    end
   end
   local function section(heading, group, list)
     if #list == 0 then
@@ -125,6 +157,16 @@ local function agenda(a, width)
     end
   end
   line(rows, 0)
+  if a.archive then
+    if #archived == 0 then
+      span(line(rows), "No archived tasks.", "Muted")
+      link(line(rows), "A", "Back to agenda")
+    end
+    for _, rec in ipairs(archived) do
+      entry(rec)
+    end
+    return rows, #logs > 0
+  end
   if #selected == 0 then
     span(line(rows), "No tasks or plans.", "Muted")
     if a.wide and #earlier + #week + #logs == 0 then
@@ -239,6 +281,9 @@ local function calendar(a, width, has_logs)
   link(row, "P", "Projects")
   align(row, tight and 13 or math.min(18, width - 13))
   link(row, "+", tight and "New" or "New project")
+  if a.archive or a.archive_count > 0 then
+    link(line(rows), "A", a.archive and "Back to agenda" or ("Archive  " .. a.archive_count))
+  end
   if a.scope.project then
     link(line(rows), "s", "Switch to global")
   elseif a.scope.target then
@@ -294,6 +339,8 @@ local function help(a, width)
   key("Tab", "Calendar / rows")
   key("j k / ↓ ↑", "Move down / up")
   key("Space", "Toggle task")
+  key("x", "Archive / restore")
+  key("A", "Show / hide archive")
   key("Enter", "Open source line")
   key("H", "Recent logs")
   key("G", "Last entry")
@@ -333,12 +380,31 @@ function M.focus(a)
     end
   elseif rec then
     mark(focus_ns, rec.row, 0, rec.stop, "Focus", 90)
-    local toggle = rec.checkbox and "Space toggle   " or ""
-    ui.footer(
-      "  j/k move   " .. toggle .. "Enter edit   Tab calendar   ? help   q close  ",
-      "  " .. toggle .. "Enter edit  Tab back  ? help  ",
-      rec.checkbox and " Space toggle Tab ? q " or " Enter edit Tab ? q "
-    )
+    if rec.button then
+      mark(focus_ns, rec.row, rec.button - 1, rec.button_end, "Key", 120)
+    end
+    if a.archive then
+      ui.footer(
+        "  j/k move   x restore   Enter edit   Esc back   ? help  ",
+        " x restore   Enter edit   Esc back ",
+        " x restore  Esc back "
+      )
+    elseif rec.checkbox then
+      ui.footer(
+        "  j/k move   Space toggle   x archive   Enter edit   Tab calendar   ? help   q close  ",
+        "  Space toggle   x archive   Enter edit  Tab back  ? help  ",
+        " Space toggle  x archive  Tab back ",
+        " Space x archive Tab "
+      )
+    else
+      ui.footer(
+        "  j/k move   Enter edit   Tab calendar   ? help   q close  ",
+        " Enter edit  Tab back  ? help ",
+        " Enter edit Tab ? q "
+      )
+    end
+  elseif a.archive then
+    ui.footer("  A or Esc back to agenda   q close  ", " Esc back  q close ")
   elseif a.project_row > api.nvim_win_get_height(0) then
     -- The project controls can fall below the fold in a short terminal.
     local action = #a.entries > 0 and "Tab rows" or "Enter task"
