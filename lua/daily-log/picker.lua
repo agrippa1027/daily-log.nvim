@@ -3,78 +3,117 @@ local ui = require("daily-log.ui")
 local journals = require("daily-log.journals")
 local ns = api.nvim_create_namespace("daily-log-projects")
 local M = {}
+local header = 4
 
-function M.open(scope, day, show, on_back)
-  local records = journals.list(scope.root)
-  local items = { { name = "Global journal", dir = scope.root } }
-  if scope.folder then
-    table.insert(items, scope.folder)
-  end
-  vim.list_extend(items, records)
-  table.insert(items, { name = "New project", add = true })
-
-  local selected = 1
-  for i, item in ipairs(items) do
-    if item.dir == scope.dir then
-      selected = i
-    end
-  end
-  local buf = show(scope, { "" }, false, "Projects")
+-- The picker owns the cursor. Look up the row at action time so that a Vim
+-- search, a mouse click or re-sorting after a rename always targets that row.
+function M.open(scope, day, show, on_back, initial_archive)
+  local archived = not not initial_archive
+  local items, buttons, archived_count, notice
+  local focus_dir = { [false] = scope.dir, [true] = initial_archive and initial_archive.dir }
+  local buf = show(scope, { "" }, false, "Projects", "Daily Log")
   vim.bo.filetype = "dailylogprojects"
   vim.wo.cursorline = true
+
   local function index()
-    return api.nvim_win_get_cursor(0)[1] - 4
+    return api.nvim_win_get_cursor(0)[1] - header
   end
   local function focus(i)
-    api.nvim_win_set_cursor(0, { math.max(1, math.min(#items, i)) + 4, 2 })
+    api.nvim_win_set_cursor(0, { header + math.max(1, math.min(#items, i)), 2 })
   end
   local function render()
-    local width = api.nvim_win_get_width(0) - 4
-    local hint = scope.standalone and "Your shortcuts will use the selected journal."
-      or "Choose a journal for " .. day .. "."
-    local lines = { "", "  Projects", "  " .. ui.clip(hint, width), "" }
-    local marks = {}
-    local function mark(start, group)
-      table.insert(marks, { #lines - 1, start, #lines[#lines], group })
+    local width = api.nvim_win_get_width(0)
+    local compact = width < 40
+    local lines, marks = {}, {}
+    buttons = {}
+    local function row(text)
+      lines[#lines + 1] = text or ""
     end
-    for i, item in ipairs(items) do
-      table.insert(lines, "  ")
+    local function span(text, group, action)
       local n = #lines
-      local label = item.add and "+" or i == selected and "●" or " "
-      lines[n] = lines[n] .. label
-      mark(2, "Key")
-      local detail = i == selected and "Active" or item.root and "Current folder" or ""
-      if item.root and i == selected then
-        detail = "Active folder"
-      end
-      if width < 32 and item.root then
-        detail = "Folder"
-      end
-      local name = ui.clip(item.name, width - 5 - #detail)
       local start = #lines[n]
-      lines[n] = lines[n] .. "  " .. name
-      if item.add or i == selected then
-        mark(start, item.add and "Key" or "Title")
+      lines[n] = lines[n] .. text
+      if group then
+        table.insert(marks, { n - 1, start, #lines[n], group })
       end
-      if detail ~= "" then
-        lines[n] = lines[n]
-          .. string.rep(" ", math.max(1, width - api.nvim_strwidth(lines[n]) - #detail))
-          .. detail
-        mark(#lines[n] - #detail, i == selected and "Key" or "Muted")
+      if action then
+        buttons[n] = buttons[n] or {}
+        table.insert(buttons[n], { first = start + 1, last = #lines[n], action = action })
       end
     end
-    if #records == 0 then
-      table.insert(lines, "")
-      table.insert(lines, "  " .. ui.clip("Press + and enter a name, like House repairs.", width))
-      mark(2, "Muted")
+    local function align(col)
+      span(string.rep(" ", math.max(1, col - api.nvim_strwidth(lines[#lines]))))
+    end
+
+    row()
+    row("  ")
+    local tab = archived and "[A Projects]" or ("[A Archived · " .. archived_count .. "]")
+    local title = archived and "Archived projects" or "Projects"
+    if api.nvim_strwidth(title .. tab) + 6 > width then
+      title = archived and "Archived" or "Projects"
+      tab = archived and "[A Back]" or "[A Archive]"
+      if #title + #tab + 5 > width then
+        tab = "[A]"
+      end
+    end
+    span(ui.clip(title, width - api.nvim_strwidth(tab) - 5), "Title")
+    align(width - api.nvim_strwidth(tab) - 2)
+    span(tab, "Key", "switch")
+
+    local hint = archived and "Restore a project to use it again."
+      or scope.standalone and "Shortcuts use the selected journal."
+      or "Choose a journal for " .. day .. "."
+    if compact then
+      hint = archived and "r rename  x restore" or "r rename  x archive"
+    end
+    row("  ")
+    span(ui.clip(notice or hint, width - 3), notice and "Key" or "Muted")
+    row()
+
+    for _, item in ipairs(items) do
+      local active = item.dir == scope.dir
+      local project = item.manual or item.root
+      local detail = item.root and (active and "Active folder" or "Current folder")
+        or active and "Active"
+        or ""
+      if width < 56 then
+        detail = item.root and "Folder" or ""
+      end
+      local rename = compact and "[r]" or "[Rename]"
+      local action = compact and "[x]" or archived and "[Restore]" or "[Archive]"
+      local right = width - 2 - (project and (#rename + #action + 2) or 0)
+      if detail ~= "" and right < #detail + 16 then
+        detail = ""
+      end
+      local room = right - 6 - (detail ~= "" and #detail + 2 or 0)
+      row("  ")
+      span(item.add and "+" or active and "●" or " ", "Key")
+      span("  ")
+      span(ui.clip(item.name, room), item.add and "Key" or active and "Title" or nil)
+      if detail ~= "" then
+        align(right - #detail - 2)
+        span(detail, active and "Key" or "Muted")
+      end
+      if project then
+        align(right)
+        span(rename, "Muted", "rename")
+        span("  ")
+        span(action, archived and "Todo" or "Past", "archive")
+      end
+    end
+    if archived and #items == 0 then
+      row("  ")
+      span(ui.clip("No archived projects.", width - 3), "Muted")
+    elseif not archived and #items == 2 then
+      row()
+      row("  ")
+      span(ui.clip("Press + and enter a name, like House repairs.", width - 4), "Muted")
     end
     vim.bo.modifiable = true
     api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     api.nvim_buf_clear_namespace(buf, ns, 0, -1)
     vim.bo.modifiable = false
     vim.bo.modified = false
-    table.insert(marks, { 1, 2, #lines[2], "Title" })
-    table.insert(marks, { 2, 2, #lines[3], "Muted" })
     for _, m in ipairs(marks) do
       api.nvim_buf_set_extmark(
         buf,
@@ -84,21 +123,96 @@ function M.open(scope, day, show, on_back)
         { end_col = m[3], hl_group = "DailyLog" .. m[4] }
       )
     end
-    ui.footer(
-      "  ↑ ↓ or j/k move   / search   Enter open   + new project   Esc agenda   q close  ",
-      " ↑ ↓ move   Enter open   + new   Esc agenda ",
-      " Enter open   + new   Esc back ",
-      " Enter  + new  Esc "
-    )
+    if archived and #items == 0 then
+      ui.footer("  A or Esc back to projects   + new project   q close  ", " Esc back  + new  q ")
+    elseif archived then
+      ui.footer(
+        "  ↑ ↓ move   / search   r rename   x or Enter restore   Esc projects   q close  ",
+        " r rename  x restore  Esc back ",
+        " x restore  Esc back "
+      )
+    else
+      ui.footer(
+        "  ↑ ↓ move   / search   Enter open   r rename   x archive   A archived   + new   Esc back  ",
+        " Enter open  r rename  x archive  A archived  + new  Esc back ",
+        " Enter open  + new  A archived  Esc back ",
+        " + new  A archive  Esc "
+      )
+    end
+  end
+
+  local function reload(preferred)
+    scope.refresh()
+    local records, count = journals.list(scope.root, archived)
+    local folder = scope.folder
+    archived_count = count + (folder and folder.archived and 1 or 0)
+    if archived then
+      items = records
+      if folder and folder.archived then
+        table.insert(items, 1, folder)
+      end
+    else
+      items = { { name = "Global journal", dir = scope.root } }
+      if folder and not folder.archived then
+        table.insert(items, folder)
+      end
+      vim.list_extend(items, records)
+      table.insert(items, { name = "New project", add = true })
+    end
+    render()
+    local pos = 1
+    for i, item in ipairs(items) do
+      if item.dir == preferred then
+        pos = i
+        break
+      end
+    end
+    focus(pos)
+  end
+
+  local function switch()
+    local item = items[index()]
+    if item then
+      focus_dir[archived] = item.dir
+    end
+    archived, notice = not archived, nil
+    reload(focus_dir[archived])
+  end
+  local function manage(i, action)
+    local item = items[i]
+    if not item or not (item.manual or item.root) then
+      return
+    end
+    focus(i)
+    if action == "rename" then
+      local name = vim.fn.input("Rename “" .. item.name .. "” to: ")
+      if vim.trim(name) == "" then
+        return
+      end
+      journals.rename(scope.root, item, name)
+      notice = "Project renamed."
+      reload(item.dir)
+    elseif archived then
+      journals.restore(scope.root, item)
+      focus_dir[false] = item.dir
+      notice = "Project restored. Esc to return to projects."
+      reload()
+    else
+      journals.archive(scope.root, item)
+      focus_dir[true] = item.dir
+      notice = item.dir == scope.dir and "Project archived. Global journal is now active."
+        or "Project archived. Press A to restore."
+      reload(scope.dir)
+    end
   end
   local function add()
     scope.add(day)
   end
   local function back()
-    if on_back then
-      on_back()
+    if archived then
+      switch()
     else
-      scope.choose(day, scope.project and scope.target or nil)
+      on_back()
     end
   end
   local function choose(i)
@@ -106,10 +220,12 @@ function M.open(scope, day, show, on_back)
     if not item then
       return
     end
-    if item.add then
+    if archived then
+      manage(i, "archive")
+    elseif item.add then
       add()
-    elseif i == selected then
-      back()
+    elseif item.dir == scope.dir then
+      on_back()
     else
       scope.choose(day, i ~= 1 and item or nil)
     end
@@ -121,22 +237,44 @@ function M.open(scope, day, show, on_back)
   end
   ui.bind("n", "<CR>", function()
     choose(index())
-  end, "Open journal")
+  end, "Open or restore journal")
   ui.bind("n", "<LeftMouse>", function()
     local pos = vim.fn.getmousepos()
-    if pos.winid == api.nvim_get_current_win() then
-      choose(pos.line - 4)
+    if pos.winid ~= api.nvim_get_current_win() then
+      return
     end
-  end, "Open journal")
+    for _, button in ipairs(buttons[pos.line] or {}) do
+      if pos.column >= button.first and pos.column <= button.last then
+        if button.action == "switch" then
+          switch()
+        else
+          manage(pos.line - header, button.action)
+        end
+        return
+      end
+    end
+    local i = pos.line - header
+    if archived and items[i] then
+      focus(i)
+    else
+      choose(i)
+    end
+  end, "Choose journal or project action")
+  ui.bind("n", "r", function()
+    manage(index(), "rename")
+  end, "Rename project")
+  ui.bind("n", "x", function()
+    manage(index(), "archive")
+  end, "Archive or restore project")
+  ui.bind("n", "A", switch, "Show or hide archived projects")
   ui.bind("n", "a", add, "Add project")
   ui.bind("n", "+", add, "Add project")
-  ui.bind("n", "<Esc>", back, "Back to agenda")
-  ui.bind("n", "P", back, "Back to agenda")
+  ui.bind("n", "<Esc>", back, "Back to projects or agenda")
+  ui.bind("n", "P", on_back, "Back to agenda")
   if scope.standalone then
-    ui.bind("n", "<C-p>", back, "Back to agenda")
+    ui.bind("n", "<C-p>", on_back, "Back to agenda")
   end
-  render()
-  focus(selected)
+  reload(focus_dir[archived])
   ui.on_resize(function()
     local i = index()
     render()

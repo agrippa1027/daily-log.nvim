@@ -175,7 +175,15 @@ function M.open(scope, day, show, edit, origin)
       choose(dates.resolve(q))
     end
   end)
-  map("r", "Refresh from disk", reload)
+  map("r", "Refresh from disk", function()
+    local dir, label = scope.dir, scope.label
+    scope.refresh()
+    if scope.dir ~= dir or scope.label ~= label then
+      M.open(scope, a.day, show, edit, scope.dir == dir and location() or nil)
+    else
+      reload()
+    end
+  end)
   map("s", "Switch journal", function()
     scope.switch(a.day)
   end)

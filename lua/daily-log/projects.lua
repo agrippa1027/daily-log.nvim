@@ -33,8 +33,7 @@ local function find_root(markers)
   end
 end
 
-function M.resolve(dir, markers)
-  local root = find_root(markers or { ".git", ".hg" })
+function M.for_root(dir, root)
   local name = vim.fs.basename(root):gsub("%c", " ")
   if name == "" then
     name = root
@@ -43,6 +42,10 @@ function M.resolve(dir, markers)
   slug = slug:gsub("^[.-]+", ""):gsub("[.-]+$", "")
   local id = (slug == "" and "project" or slug) .. "-" .. vim.fn.sha256(root):sub(1, 12)
   return { root = root, name = name, id = id, dir = vim.fs.joinpath(dir, "projects", id) }
+end
+
+function M.resolve(dir, markers)
+  return M.for_root(dir, find_root(markers or { ".git", ".hg" }))
 end
 
 return M

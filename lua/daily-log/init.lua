@@ -84,7 +84,12 @@ local function dismiss()
   editor, buf, win, active = nil, nil, nil, nil
 end
 
-local function show(scope, lines, writable, caption)
+local function set_journal(scope)
+  vim.b[buf].daily_log_dir = scope.dir
+  vim.b[buf].daily_log_project = scope.project and (scope.target.root or scope.target.name) or nil
+end
+
+local function show(scope, lines, writable, caption, label)
   if win and (not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf) then
     win = nil
   end
@@ -112,10 +117,9 @@ local function show(scope, lines, writable, caption)
   bo.undolevels = 300
   bo.modified = false
   vim.b[buf].daily_log = true
-  vim.b[buf].daily_log_dir = scope.dir
-  vim.b[buf].daily_log_project = scope.project and (scope.target.root or scope.target.name) or nil
+  set_journal(scope)
   active = scope
-  win = ui.show(buf, win, scope.label, caption, opts.standalone)
+  win = ui.show(buf, win, label or scope.label, caption, opts.standalone)
   if old and api.nvim_buf_is_valid(old) and not vim.bo[old].modified then
     api.nvim_buf_delete(old, { force = true })
   end
@@ -156,8 +160,17 @@ local function edit(scope, mode, day, entry)
   ui.bind({ "i", "n" }, "<C-g>", function()
     vim.cmd.stopinsert()
     save()
-    -- Opening an older task or a future plan shouldn't move the calendar.
-    calendar.open(scope, entry and entry.agenda or day, show, edit, entry)
+    -- Finish saving to the original journal before honoring a rename or
+    -- archive from another Neovim session.
+    local original = scope.dir
+    scope.refresh()
+    calendar.open(
+      scope,
+      entry and entry.agenda or day,
+      show,
+      edit,
+      original == scope.dir and entry or nil
+    )
   end, "Save and open agenda")
   if opts.standalone then
     ui.bind({ "n", "i" }, "<C-p>", function()
@@ -179,6 +192,32 @@ local function edit(scope, mode, day, entry)
   end
 end
 
+-- Refresh by ID, including the quick-switch target remembered while in Global.
+-- Only an explicit selection should change the launcher's persisted choice.
+local function refresh(scope)
+  if scope.folder then
+    scope.folder = journals.folder(scope.root, scope.folder)
+  end
+  local target = scope.target
+  if target and target.manual then
+    target = journals.get(scope.root, target.id)
+  else
+    target = scope.folder
+  end
+  local archived = scope.project and target and target.archived and target
+  if not target or target.archived then
+    scope.project = false
+    target = scope.folder and not scope.folder.archived and scope.folder or nil
+  end
+  scope.target = target
+  scope.dir = scope.project and target.dir or scope.root
+  scope.label = scope.project and "Project · " .. target.name or "Daily Log · Global"
+  if active == scope and api.nvim_get_current_buf() == buf then
+    set_journal(scope)
+  end
+  return archived
+end
+
 local function current_scope(requested)
   local session = api.nvim_get_current_buf() == buf and active or nil
   local folder, selected
@@ -198,20 +237,28 @@ local function current_scope(requested)
   else
     assert(kind == "global", "daily-log: expected project or global")
   end
-  local target = project or (session and session.target) or folder
   local scope = {
     root = opts.dir,
     folder = folder,
-    target = target,
+    target = project or (session and session.target) or folder,
     project = project ~= nil,
-    dir = project and project.dir or opts.dir,
-    label = project and "Project · " .. project.name or "Daily Log · Global",
     standalone = opts.standalone,
   }
-  function scope.pick(date, on_back)
+  function scope.refresh()
+    return refresh(scope)
+  end
+  function scope.pick(date, on_back, archived)
     vim.cmd.stopinsert()
     save()
-    picker.open(scope, date, show, on_back)
+    local original = scope.dir
+    picker.open(scope, date, show, function()
+      scope.refresh()
+      if on_back and scope.dir == original then
+        on_back()
+      else
+        calendar.open(scope, date, show, edit)
+      end
+    end, archived)
   end
   function scope.add(date)
     M.add_project(nil, date)
@@ -220,15 +267,19 @@ local function current_scope(requested)
     M.agenda(date, record or "global")
   end
   function scope.switch(date)
-    if project then
+    if scope.project then
       scope.choose(date)
-    elseif target then
-      scope.choose(date, target)
+    elseif scope.target then
+      scope.choose(date, scope.target)
     else
       scope.pick(date)
     end
   end
-  return scope
+  local archived = scope.refresh()
+  if type(requested) == "table" and not scope.project and not archived then
+    error("Project no longer exists. Reopen the project list with P.", 0)
+  end
+  return scope, archived
 end
 
 local function open(mode, query, requested, name)
@@ -255,14 +306,18 @@ local function open(mode, query, requested, name)
       return
     end
   end
+  if mode == "projects" and api.nvim_get_current_buf() == buf then
+    active.pick(day)
+    return
+  end
   save()
   if mode == "add" then
     requested = journals.add(opts.dir, name)
     mode = "agenda"
   end
-  local scope = current_scope(requested)
-  if mode == "projects" or (requested == "project" and not scope.project) then
-    picker.open(scope, day, show)
+  local scope, archived = current_scope(requested)
+  if archived or mode == "projects" or (requested == "project" and not scope.project) then
+    scope.pick(day, nil, archived)
     return
   end
   if opts.standalone and mode == "agenda" and requested then

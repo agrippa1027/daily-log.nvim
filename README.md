@@ -16,6 +16,23 @@ Daily Log leaves your Neovim colorscheme in place. It uses the Hubbamax palette 
 2. Press **a** for a task, **p** for a time block, or **L** for a log entry. **Ctrl-G** saves and takes you back to the agenda.
 3. Press **P** to switch journals. Use **↑/↓** or **j/k** and **Enter**, search with **/**, or click a name. **Esc** returns to the same agenda row. Press **s** in a project to return to the global journal.
 
+## Rename or archive a project
+
+Press **P** in the agenda or run `:LogProjects`. Select a project and use the buttons on its row or these keys.
+
+![Project picker with Rename and Archive buttons, the active journal, and a link to archived projects](media/projects.png)
+
+| In the project picker | Action |
+| --- | --- |
+| `r` | Rename the selected project. Enter the new name and press **Enter**, or **Esc** to cancel. |
+| `x` | Archive the project, keeping all its notes and tasks. |
+| `A` | Switch between projects and archived projects. |
+| `x` or Enter in the archive | Restore the selected project. Press **Esc** to return to the project list. |
+
+Archiving the active project switches you to **Global journal**. Restoring a project puts it back in the list. Open it with **Enter** when you're ready to use it again. The global journal itself stays available.
+
+Renaming changes the display name and preserves the storage directory. For the **Current folder** row, the name is local to Daily Log and the source folder stays untouched. Open the picker from that folder to manage its journal. If you run `:ProjectAgenda` for an archived folder, the picker opens on its **Restore** action.
+
 ## Install
 
 The plugin uses Neovim's built-in Lua APIs. It targets Neovim 0.10+ and was tested on 0.13.0.
@@ -147,7 +164,7 @@ A dot marks a day with an open task or plan. With mouse support enabled, click a
 
 Global notes live in `<dir>/YYYY-MM-DD.md`. Each project has a separate directory under `<dir>/projects/`. Run `:echo b:daily_log_dir` inside Daily Log to see the active journal folder.
 
-- Named projects use the name you enter. Reusing a name with different capitalization opens the same journal. A hidden `.name` file stores the label. Standalone mode remembers your choice in `projects/.selected`.
+- Named projects use the name you enter. Reusing a name with different capitalization opens the same journal. Archived names stay reserved until you restore or rename the project. A hidden `.name` file stores the label, and `.archived` marks an archived journal. Standalone mode remembers your choice in `projects/.selected`.
 - Folder-based projects use the resolved folder path. Two folders called `app` have separate histories. Moving or renaming a folder changes its ID. A named project and a folder with the same name are separate journals.
 
 The agenda collects checkboxes throughout the note and skips YAML frontmatter and fenced code blocks. Time blocks are plain text. An example day looks like this.
