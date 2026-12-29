@@ -1,10 +1,14 @@
-# daily-log.nvim
+# daily-log.nvim — a Neovim agenda for Markdown daily notes
 
-Capture a thought with `:Log`, schedule a task with `:LogTodo tomorrow`, and see the week in **`:Agenda`**. Press **+** in the agenda to create a project by name. Each journal keeps its own dated Markdown files. Checking off a task updates its original line.
+Open **`:Agenda`** to see today's plan, unfinished tasks and the next seven days alongside a monthly calendar. Daily Log keeps one Markdown file per day. Check off a task in the agenda and the plugin updates the original line.
+
+Capture a note with `:Log`, schedule a task with `:LogTodo tomorrow` or block out time with `:LogPlan fri`. Use `:ProjectAgenda` to keep a separate journal for the current project.
+
+[Install](#install) · [Try the agenda walkthrough](https://www.afsal.lk/blog/neovim-agenda) · [Commands](#commands) · [Keys](#keys)
 
 [![Daily Log demo showing how to add a task, check it off and move another task to tomorrow](media/daily-log.gif)](media/daily-log.mp4)
 
-[Watch the 24-second demo (MP4)](media/daily-log.mp4) · [Agenda screenshot](media/agenda.png) · [Light theme](media/light.png) · [Standalone window](#standalone-window) · [Install](#install) · [Keys](#keys)
+[Watch the 24-second demo (MP4)](media/daily-log.mp4) · [Agenda screenshot](media/agenda.png) · [Light theme](media/light.png) · [Standalone window](#standalone-window)
 
 ## Start from the agenda
 
