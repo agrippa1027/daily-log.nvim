@@ -6,9 +6,21 @@ Capture a note with `:Log`, schedule a task with `:LogTodo tomorrow` or block ou
 
 [Install](#install) · [Try the agenda walkthrough](https://www.afsal.lk/blog/neovim-agenda) · [Commands](#commands) · [Keys](#keys)
 
-[![Daily Log demo showing how to add a task, check it off and move another task to tomorrow](media/daily-log.gif)](media/daily-log.mp4)
+[![Daily Log preview showing how to add, complete, reschedule, archive and restore tasks in Neovim](media/daily-log.gif)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
 
-[Watch the 24-second demo (MP4)](media/daily-log.mp4) · [Agenda screenshot](media/agenda.png) · [Light theme](media/light.png) · [Standalone window](#standalone-window)
+[Watch the full Neovim walkthrough (2:05, MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4) · [Agenda screenshot](media/agenda.png) · [Light theme](media/light.png) · [Standalone window](#standalone-window)
+
+<details>
+<summary>Video chapters</summary>
+
+- **0:00** Add tasks and check them off in the agenda.
+- **0:16** Move a task, undo the move, then archive and restore a task.
+- **0:34** Jump to a weekday, plan time blocks and add a subnote.
+- **0:52** Log an update, search the journal and edit a matching line.
+- **1:13** Create a project, bind a repository, rename the project and restore it from the archive.
+- **1:39** Use project commands in Neovim and inspect the saved Markdown file.
+
+</details>
 
 ## Start from the agenda
 
