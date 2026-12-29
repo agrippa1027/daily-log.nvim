@@ -2,9 +2,9 @@
 
 Capture a thought with `:Log`, schedule a task with `:LogTodo tomorrow`, and see the week in **`:Agenda`**. Press **+** in the agenda to create a project by name. Each journal keeps its own dated Markdown files. Checking off a task updates its original line.
 
-![Day view with a selected task, progress, a monthly calendar and the available actions](media/agenda.png)
+[![Daily Log demo showing how to add a task, check it off and move another task to tomorrow](media/daily-log.gif)](media/daily-log.mp4)
 
-[Light theme](media/light.png) · [Standalone window](#standalone-window) · [Install](#install) · [Keys](#keys) · [Earlier demo (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
+[Watch the 24-second demo (MP4)](media/daily-log.mp4) · [Agenda screenshot](media/agenda.png) · [Light theme](media/light.png) · [Standalone window](#standalone-window) · [Install](#install) · [Keys](#keys)
 
 ## Start from the agenda
 
