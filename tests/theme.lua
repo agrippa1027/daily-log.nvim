@@ -17,7 +17,7 @@ local function palette()
     assert(hl("DailyLog" .. name).fg == color, "Wrong color for DailyLog" .. name)
   end
   local day = hl("DailyLogDay")
-  assert(day.bg == 0x87afaf and day.fg and day.fg ~= day.bg, "Selected day lost its contrast")
+  assert(day.bg == 0xe37d78 and day.fg == 0x1c1c1c, "Selected day lost its contrast")
   assert(hl("DailyLogFocus").bg, "Focused row lost its background")
 end
 

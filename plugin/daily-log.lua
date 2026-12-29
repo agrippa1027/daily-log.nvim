@@ -18,6 +18,7 @@ local function command(name, mode, desc, date, scope)
       end, {
         "today",
         "tomorrow",
+        "yesterday",
         "monday",
         "tuesday",
         "wednesday",

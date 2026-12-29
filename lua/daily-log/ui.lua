@@ -17,18 +17,22 @@ local function colors()
     return installed or { gui = rgb, cterm = index }
   end
 
-  local bg = color(base.bg, "#1c1c1c", 234, "#fafbfc", 255)
-  local fg = color(base.fg, "#bcbcbc", 250, "#212b3c", 235)
-  local panel = color(base.gray1, "#262626", 235, "#eef2f6", 254)
-  local focus = color(base.gray3, "#3a3a3a", 237, "#dbe9f6", 153)
-  local dim = color(base.gray5, "#767676", 243, "#68788b", 242)
-  local muted = color(base.gray6, "#9e9e9e", 247, "#526175", 240)
-  local bright = color(base.gray8, "#dadada", 253, "#212b3c", 235)
-  local teal = color(accent.cyan_light, "#87afaf", 109, "#006d5c", 23)
-  local gold = color(accent.yellow_bright, "#d7af87", 180, "#965108", 94)
-  local blue = color(accent.blue_bright, "#5fafd7", 74, "#285da3", 25)
+  local bg = color(base.bg, "#1c1c1c", 234, "#fffaf3", 255)
+  local fg = color(base.fg, "#bcbcbc", 250, "#514e68", 238)
+  local panel = color(base.gray1, "#262626", 235, "#f5ede6", 254)
+  local focus = color(nil, "#382e2d", 236, "#f5dfd8", 224)
+  local dim = color(base.gray5, "#767676", 243, "#877e8c", 244)
+  local muted = color(nil, "#8a9e9e", 247, "#706a83", 242)
+  local bright = color(base.gray8, "#dadada", 253, "#36334e", 236)
+  local teal = color(accent.cyan_light, "#87afaf", 109, "#286983", 24)
+  local gold = color(accent.yellow_bright, "#d7af87", 180, "#a24b67", 131)
+  local blue = color(accent.blue_bright, "#5fafd7", 74, "#286983", 24)
   local green = color(accent.green_light, "#87d787", 114, "#006d5c", 22)
-  local purple = color(accent.purple, "#af87af", 139, "#6944a1", 55)
+  local purple = color(accent.purple, "#af87af", 139, "#74548c", 55)
+  -- Keep the marker and its ink paired on both paper and charcoal.
+  local ink, marker = { gui = "#1c1c1c", cterm = 234 }, { gui = "#e37d78", cterm = 174 }
+  local red = color(nil, marker.gui, marker.cterm, "#a03f52", 124)
+  local rule = color(base.gray3, "#3a3a3a", 237, "#d6cac2", 251)
 
   local function set(name, foreground, background, attrs)
     attrs = attrs or {}
@@ -45,20 +49,27 @@ local function colors()
   set("Normal", fg, surface)
   set("Panel", nil, panel)
   set("Status", fg, not transparent and panel)
-  set("Border", dim, surface)
+  set("StatusKey", gold, not transparent and panel, { bold = true })
+  set("Action", teal, focus, { bold = true })
+  set("Border", rule, surface)
   set("Visual", bg, teal)
   set("Title", bright, nil, { bold = true })
   set("Key", teal, nil, { bold = true })
   set("Muted", muted)
   set("Dim", dim)
-  set("Day", bg, teal, { bold = true })
+  set("Marker", ink, marker, { bold = true })
+  set("Day", ink, marker, { bold = true })
+  set("Nav", bright, nil, { bold = true, underline = true, sp = gold.gui })
+  set("Accent", red, nil, { bold = true })
+  set("Stroke", gold)
+  set("Rule", rule)
   set("Today", gold, nil, { bold = true, underline = true })
   set("Plan", blue)
   set("Todo", green)
   set("Past", gold)
   set("Log", purple)
   set("Done", muted, nil, { strikethrough = true })
-  set("Mark", teal, nil, { bold = true })
+  set("Mark", red, nil, { bold = true })
   set("Focus", nil, focus)
   set("Line", nil, panel)
 end
@@ -166,7 +177,15 @@ function M.footer(...)
   message = M.clip(message, width)
   if api.nvim_win_get_config(win).relative == "" then
     local tail = panel and "%=%#DailyLogBorder#│%#DailyLogPanel#" .. string.rep(" ", panel) or ""
-    vim.wo[win].statusline = message:gsub("%%", "%%%%") .. tail
+    local status = message:gsub("%%", "%%%%")
+    if vim.b.daily_log then
+      -- Two spaces delimit actions. Keep key names legible at a glance.
+      status = status:gsub("(  +)(%S+)", "%1%%#DailyLogStatusKey#%2%%#DailyLogStatus#")
+      status = status
+        :gsub("←%%#DailyLogStatus# →", "← →%%#DailyLogStatus#")
+        :gsub("↑%%#DailyLogStatus# ↓", "↑ ↓%%#DailyLogStatus#")
+    end
+    vim.wo[win].statusline = status .. tail
   else
     api.nvim_win_set_config(
       win,
@@ -190,6 +209,25 @@ function M.show(buf, win, label, caption, standalone)
   end
   local wo = vim.wo[win]
   local note = vim.bo[buf].buftype == "acwrite"
+  if standalone and not note then
+    -- A terminal block cursor cuts a gray square out of the date marker.
+    -- Only the dedicated launcher owns the whole editor. Restore the
+    -- original cursor before showing a Markdown note or hiding the window.
+    local original = vim.o.guicursor
+    if original ~= "" then
+      local slim = original .. ",n:ver10-DailyLogDay"
+      vim.o.guicursor = slim
+      api.nvim_create_autocmd("BufWinLeave", {
+        buffer = buf,
+        once = true,
+        callback = function()
+          if vim.o.guicursor == slim then
+            vim.o.guicursor = original
+          end
+        end,
+      })
+    end
+  end
   wo.winhighlight = table.concat({
     "Normal:DailyLogNormal",
     "NormalFloat:DailyLogNormal",

@@ -30,11 +30,19 @@ function M.setup(config)
     end
   end
   local expanded = vim.fs.normalize(dir)
+  local close_key = config.close_key
+  if close_key ~= nil then
+    assert(
+      type(close_key) == "string" and close_key ~= "" and not close_key:find("%c"),
+      "daily-log: expected a shortcut label"
+    )
+  end
   opts = {
     dir = vim.fs.normalize(vim.fn.fnamemodify(expanded, ":p")),
     default_scope = default,
     project_markers = markers,
     standalone = config.standalone == true,
+    close_key = close_key,
     on_close = config.on_close,
   }
   if opts.standalone then
@@ -157,22 +165,51 @@ local function edit(scope, mode, day, entry)
     note.render()
     print("Saved " .. path)
   end, {})
-  ui.bind({ "i", "n" }, "<C-g>", function()
+  local function back_to_agenda()
     vim.cmd.stopinsert()
     save()
     -- Finish saving to the original journal before honoring a rename or
     -- archive from another Neovim session.
     local original = scope.dir
     scope.refresh()
+    if scope.unavailable then
+      scope.pick(day, nil, scope.target)
+      return
+    end
+    local origin = entry
+    if opts.standalone and action and note.status == "Saved" then
+      -- Return to the item just captured, including the last filled line
+      -- of a multi-task capture followed by an empty continuation.
+      origin = {
+        page = "day",
+        agenda = day,
+        source = day,
+        first = note.line,
+        line = api.nvim_win_get_cursor(0)[1],
+        revision = note.revision,
+      }
+    end
     calendar.open(
       scope,
       entry and entry.agenda or day,
       show,
       edit,
-      original == scope.dir and entry or nil
+      original == scope.dir and origin or nil
     )
-  end, "Save and open agenda")
+  end
+  ui.bind("n", "<C-g>", back_to_agenda, "Save and open agenda")
+  -- Leave insert mode before changing buffers. Otherwise Neovim moves
+  -- one character left in the freshly drawn calendar after the mapping.
+  ui.bind("n", "<Plug>(DailyLogAgenda)", back_to_agenda, "Save and open agenda")
+  vim.keymap.set("i", "<C-g>", [[<C-\><C-n><Plug>(DailyLogAgenda)]], {
+    buffer = b,
+    silent = true,
+    nowait = true,
+    desc = "Save and open agenda",
+  })
   if opts.standalone then
+    -- Leave insert mode first. From normal mode, Esc returns to the row.
+    ui.bind("n", "<Esc>", back_to_agenda, "Save and return to agenda")
     ui.bind({ "n", "i" }, "<C-p>", function()
       scope.pick(day)
     end, "Save and choose project")
@@ -212,6 +249,7 @@ local function refresh(scope)
   scope.target = target
   scope.dir = scope.project and target.dir or scope.root
   scope.repo = scope.project and target.repo or nil
+  scope.unavailable = scope.standalone and scope.repo and not pcall(projects.check_repo, scope.repo)
   scope.label = scope.project and "Project · " .. target.name or "Daily Log · Global"
   if active == scope and api.nvim_get_current_buf() == buf then
     set_journal(scope)
@@ -251,22 +289,25 @@ local function current_scope(requested)
     target = project or (session and session.target) or folder,
     project = project ~= nil,
     standalone = opts.standalone,
+    close_key = opts.close_key,
   }
   function scope.refresh()
     return refresh(scope)
   end
-  function scope.pick(date, on_back, archived)
+  function scope.pick(date, on_back, preferred)
     vim.cmd.stopinsert()
     save()
     local original = scope.dir
     picker.open(scope, date, show, function()
       scope.refresh()
-      if on_back and scope.dir == original then
+      if scope.unavailable then
+        dismiss()
+      elseif on_back and scope.dir == original then
         on_back()
       else
         calendar.open(scope, date, show, edit)
       end
-    end, archived)
+    end, preferred)
   end
   function scope.add(date, bind)
     M.add_project(nil, date, bind)
@@ -332,6 +373,16 @@ local function open(mode, query, requested, name, repo)
     mode = "agenda"
   end
   local scope, archived = current_scope(requested)
+  -- A moved checkout must not strand a shortcut in an empty editor or
+  -- replace a working journal with an unusable selection.
+  if scope.unavailable then
+    local missing = scope.target
+    if requested then
+      scope = current_scope()
+    end
+    scope.pick(day, nil, missing)
+    return
+  end
   if archived or mode == "projects" or (requested == "project" and not scope.project) then
     scope.pick(day, nil, archived)
     return

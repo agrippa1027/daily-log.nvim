@@ -146,7 +146,39 @@ local function run()
   local moved = base .. "/Moved"
   assert(uv.fs_rename(repo, moved))
   assert(not pcall(notes.save, draft, draft.lines) and not uv.fs_stat(repo))
+
+  -- Every shortcut opens the repair controls without starting a draft elsewhere.
+  local function repair_picker()
+    assert(vim.bo.filetype == "dailylogprojects" and api.nvim_get_current_line():find("Web"))
+    assert(vim.fn.search("b .*Global", "nw") > 0, "Missing repair guidance")
+    assert(not uv.fs_stat(repo) and not uv.fs_stat(dir .. file))
+  end
+  for _, mode in ipairs({ "capture", "latest", "agenda", "todo", "plan" }) do
+    assert(log.open(mode, day))
+    repair_picker()
+    press("<CR>")
+    repair_picker()
+    press("<Esc>")
+    assert(not vim.b.daily_log and journals.selected(dir).id == project.id)
+  end
+
+  -- Choosing Global is explicit. Selecting a broken project cannot undo it.
   vim.cmd("LogProjects " .. day)
+  press("k")
+  press("<CR>")
+  assert(vim.b.daily_log_dir == dir and not journals.selected(dir))
+  press("P")
+  press("j")
+  press("<CR>")
+  repair_picker()
+  assert(not journals.selected(dir))
+  press("<Esc>")
+  assert(vim.bo.filetype == "dailylogagenda" and vim.b.daily_log_dir == dir)
+  press("q")
+
+  journals.select(dir, project)
+  assert(log.open("capture", day))
+  repair_picker()
   answer = moved
   press("b")
   press("<CR>")

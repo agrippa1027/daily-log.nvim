@@ -38,6 +38,13 @@ function M.resolve(query)
   if q == "tomorrow" then
     return M.shift(today, 1)
   end
+  if q == "yesterday" then
+    return M.shift(today, -1)
+  end
+  local offset, unit = q:match("^([+-]%d%d?%d?)([dw]?)$")
+  if offset then
+    return M.shift(today, tonumber(offset) * (unit == "w" and 7 or 1))
+  end
   if M.time(q) then
     return q
   end
@@ -54,7 +61,7 @@ function M.resolve(query)
       return M.shift(today, (i - os.date("*t").wday) % 7)
     end
   end
-  error("Use YYYY-MM-DD, today, tomorrow or a weekday.", 0)
+  error("Use YYYY-MM-DD, today, tomorrow, yesterday, a weekday or an offset like +3 or -1w.", 0)
 end
 
 function M.title(day)

@@ -31,9 +31,13 @@ local function decode(data)
   return vim.split(text, "\n", { plain = true })
 end
 
+local function line_ending(original)
+  return original and original:find("\r\n", 1, true) and "\r\n" or "\n"
+end
+
 local function encode(lines, original)
   local prefix = original and original:sub(1, 3) == bom and bom or ""
-  local newline = original and original:find("\r\n", 1, true) and "\r\n" or "\n"
+  local newline = line_ending(original)
   return prefix .. table.concat(lines, newline) .. newline
 end
 
@@ -45,7 +49,30 @@ local function check_buffer(path)
   return id
 end
 
-local function write(note, lines, action)
+-- Check both sides of a move before writing either one. Recheck on commit,
+-- including during undo, so the second write cannot follow a replacement link.
+local function check_change(note)
+  local path = note.path
+  if note.repo then
+    projects.check_repo(note.repo, path)
+  end
+  if note.parent and uv.fs_realpath(vim.fs.dirname(path)) ~= note.parent then
+    error(stale_agenda, 0)
+  end
+  local stat = uv.fs_lstat(path)
+  if stat and (stat.type ~= "file" or stat.nlink > 1) then
+    error("Cannot change a linked note from the agenda.", 0)
+  end
+  local buf = check_buffer(path)
+  if read(path) ~= note.revision then
+    error(stale_agenda, 0)
+  end
+  if not note.data and buf > 0 and vim.api.nvim_buf_is_loaded(buf) then
+    error("Close the Markdown buffer before removing this new day.", 0)
+  end
+end
+
+local function write(note, data, action)
   local path = note.path
   if note.repo then
     projects.check_repo(note.repo, path)
@@ -57,7 +84,11 @@ local function write(note, lines, action)
   local buf = copy and -1 or check_buffer(path)
   local file = uv.fs_realpath(path) or path
   if not copy and not original and uv.fs_lstat(path) then
-    error("The file appeared on disk. Use :SaveCopy to keep your draft.", 0)
+    error(
+      action == "agenda" and stale_agenda
+        or "The file appeared on disk. Use :SaveCopy to keep your draft.",
+      0
+    )
   end
   local directory = vim.fs.dirname(file)
   local mode
@@ -70,7 +101,6 @@ local function write(note, lines, action)
   else
     vim.fn.mkdir(directory, "p", 448)
   end
-  local data = encode(lines, original)
   local fd, tmp = uv.fs_mkstemp(vim.fs.joinpath(directory, ".daily-log-XXXXXX"))
   assert(fd, tmp)
   local ok, err = pcall(function()
@@ -83,6 +113,8 @@ local function write(note, lines, action)
     fd = nil
     if copy then
       file = path:sub(1, -4) .. "-draft-" .. vim.fs.basename(tmp):sub(-6) .. ".md"
+    elseif action == "agenda" then
+      check_change(note)
     elseif read(file) ~= original then
       error(changed, 0)
     end
@@ -137,6 +169,14 @@ local function scan(lines, visit)
     end
   end
   return fence and start or nil
+end
+
+function M.each_line(note, visit)
+  scan(decode(note.revision), function(number, line)
+    if not vim.endswith(line, archive_tag) then
+      visit(number, line)
+    end
+  end)
 end
 
 local function sections(lines)
@@ -252,12 +292,12 @@ function M.draft(directory, mode, day, entry, repo)
 end
 
 function M.save(note, lines, action)
-  note.revision = write(note, lines, action)
+  note.revision = write(note, encode(lines, note.revision), action)
   note.lines = lines
 end
 
 function M.copy(note, lines)
-  local _, path = write(note, lines, "copy")
+  local _, path = write(note, encode(lines), "copy")
   return path
 end
 
@@ -338,6 +378,7 @@ function M.agenda(directory, repo)
   if not uv.fs_stat(directory) then
     return days
   end
+  local parent = uv.fs_realpath(directory)
   for name, kind in vim.fs.dir(directory) do
     local day = name:match("^(%d%d%d%d%-%d%d%-%d%d)%.md$")
     if (kind == "file" or (not repo and kind == "link")) and day and dates.time(day) then
@@ -347,6 +388,7 @@ function M.agenda(directory, repo)
         local items, logs, archived = extract(data)
         days[day] = {
           path = path,
+          parent = parent,
           repo = repo,
           revision = data,
           items = items,
@@ -359,23 +401,177 @@ function M.agenda(directory, repo)
   return days
 end
 
+local function change(note, data)
+  return {
+    path = note.path,
+    repo = note.repo,
+    parent = note.parent,
+    revision = note.revision,
+    data = data,
+  }
+end
+
+local function commit(edit)
+  if edit.data then
+    write(edit, edit.data, "agenda")
+  else
+    -- Only undo of a newly created day removes a file.
+    check_change(edit)
+    assert(uv.fs_unlink(edit.path))
+  end
+end
+
+-- Add the task before removing it, in both directions. A failed second
+-- write rolls back the first only if nobody else has changed it since.
+local function apply(first, second)
+  check_change(first)
+  if second then
+    check_change(second)
+  end
+  local function inverse(edit)
+    local undo = change(edit, edit.revision)
+    undo.revision = edit.data
+    return undo
+  end
+  commit(first)
+  local undo = inverse(first)
+  if not second then
+    return { undo }
+  end
+  local ok, err = pcall(commit, second)
+  if not ok then
+    -- If the second file disappeared, the first may hold the only copy.
+    if not pcall(check_change, second) or not pcall(commit, undo) then
+      error("Move interrupted. Check both days and refresh with r.", 0)
+    end
+    error(err, 0)
+  end
+  return { inverse(second), undo }
+end
+
+function M.undo(token)
+  apply(unpack(token))
+  return true
+end
+
+-- Operate on a single source line without re-encoding the rest of the note
+-- (including mixed line endings, BOM and files with no final newline).
+local function splice(data, row, text, inserting)
+  local start = vim.startswith(data, bom) and #bom + 1 or 1
+  for _ = 2, row do
+    start = (data:find("\n", start, true) or #data) + 1
+  end
+  local before = data:sub(1, start - 1)
+  if inserting then
+    local newline = line_ending(data)
+    if start > #data and data:sub(-1) ~= "\n" then
+      return before .. newline .. text
+    end
+    return before .. text .. newline .. data:sub(start)
+  end
+  local stop = data:find("\n", start, true) or #data + 1
+  if not text then
+    return before .. data:sub(stop + 1)
+  end
+  if data:sub(stop - 1, stop - 1) == "\r" then
+    stop = stop - 1
+  end
+  return before .. text .. data:sub(stop)
+end
+
+local function replace(note, index, value)
+  local data = splice(note.revision, index, value)
+  local undo = apply(change(note, data))
+  note.revision, note.lines = data, decode(data)
+  return undo
+end
+
 function M.toggle(note, index)
-  local lines = decode(note.revision)
-  local value, n = lines[index]:gsub("^(%s*[-+*]%s+%[)([ xX])(%])", function(before, mark, after)
+  local line = decode(note.revision)[index]
+  local value, n = line:gsub("^(%s*[-+*]%s+%[)([ xX])(%])", function(before, mark, after)
     return before .. (mark == " " and "x" or " ") .. after
   end)
   assert(n == 1, "The selected row is not a task.")
-  lines[index] = value
-  M.save(note, lines, "agenda")
+  return replace(note, index, value)
 end
 
 function M.archive(note, index)
-  local lines = decode(note.revision)
-  local line = lines[index]
+  local line = decode(note.revision)[index]
   assert(line and line:match("^%s*[-+*]%s+%[[ xX]%]%s+%S"), "The selected row is not a task.")
-  lines[index] = vim.endswith(line, archive_tag) and line:sub(1, -#archive_tag - 1)
+  local value = vim.endswith(line, archive_tag) and line:sub(1, -#archive_tag - 1)
     or line .. archive_tag
-  M.save(note, lines, "agenda")
+  return replace(note, index, value)
+end
+
+local function task_destination(data, day, task)
+  local lines = decode(data)
+  if #lines == 0 then
+    lines = { dates.title(day), "" }
+    local row = end_of(lines, ensure_sections(lines)["To-do"])
+    table.insert(lines, row, task)
+    return encode(lines, data), row
+  end
+  local ranges, fence = sections(lines)
+  if ranges["To-do"] then
+    local row = end_of(lines, ranges["To-do"])
+    return splice(data, row, task, true), row
+  end
+  -- Preserve custom notes. Only insert the missing task section.
+  local pos = ranges.Log and ranges.Log.start or fence or #lines + 1
+  local block = { "## To-do", task }
+  local row = pos + 1
+  if pos > 1 and lines[pos - 1]:find("%S") then
+    table.insert(block, 1, "")
+    row = row + 1
+  end
+  if pos <= #lines then
+    table.insert(block, "")
+  end
+  return splice(data, pos, table.concat(block, line_ending(data)), true), row
+end
+
+function M.move(directory, repo, days, source_day, index, target_day)
+  if not dates.time(target_day) or source_day == target_day then
+    error("Choose a different date.", 0)
+  end
+  local source = days[source_day]
+  local path = vim.fs.joinpath(directory, target_day .. ".md")
+  local target = days[target_day] or { path = path, repo = repo, parent = source and source.parent }
+  if
+    not source
+    or source.path ~= vim.fs.joinpath(directory, source_day .. ".md")
+    or source.repo ~= repo
+    or target.repo ~= repo
+    or target.path ~= path
+  then
+    error(stale_agenda, 0)
+  end
+  local lines = decode(source.revision)
+  local task
+  for _, item in ipairs(source.items) do
+    if item.line == index and (item.kind == "task" or item.kind == "done") then
+      task = lines[index]
+      break
+    end
+  end
+  if not task or vim.endswith(task, archive_tag) then
+    error("Select an unarchived task.", 0)
+  end
+  local next_row = index + 1
+  while lines[next_row] and not lines[next_row]:find("%S") do
+    next_row = next_row + 1
+  end
+  local following = lines[next_row] or ""
+  if
+    task:match("^%s")
+    or following:match("^%s")
+    or (next_row == index + 1 and following ~= "" and not following:match("^[-+*#>~`]"))
+  then
+    error("Move a single top-level task without subnotes.", 0)
+  end
+  local data, row = task_destination(target.revision, target_day, task)
+  local undo = apply(change(target, data), change(source, splice(source.revision, index)))
+  return undo, row
 end
 
 return M

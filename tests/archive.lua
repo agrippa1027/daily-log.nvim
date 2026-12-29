@@ -26,9 +26,28 @@ end
 
 local function click(text, label)
   local n = row(text)
-  local col = assert(vim.fn.getline(n):find(label, 1, true), "Missing action " .. label)
   vim.fn.getmousepos = function()
-    return { winid = api.nvim_get_current_win(), line = n, column = col + 1 }
+    return { winid = api.nvim_get_current_win(), line = n, column = 2 }
+  end
+  press("<LeftMouse>")
+  local ns = api.nvim_get_namespaces()["daily-log-selection"]
+  local col
+  for _, mark in
+    ipairs(api.nvim_buf_get_extmarks(0, ns, { n - 1, 0 }, { n - 1, -1 }, { details = true }))
+  do
+    local x = mark[4].virt_text_win_col
+    if x then
+      for _, part in ipairs(mark[4].virt_text) do
+        if part[1] == label then
+          col = x + 2
+        end
+        x = x + api.nvim_strwidth(part[1])
+      end
+    end
+  end
+  assert(col, "Missing action " .. label)
+  vim.fn.getmousepos = function()
+    return { winid = api.nvim_get_current_win(), line = n, column = col, wincol = col }
   end
   press("<LeftMouse>")
   vim.fn.getmousepos = mouse

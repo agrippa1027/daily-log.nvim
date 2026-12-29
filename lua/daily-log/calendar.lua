@@ -8,10 +8,11 @@ local M = {}
 function M.open(scope, day, show, edit, origin)
   local days = notes.agenda(scope.dir, scope.repo)
   local a = { day = day, index = 0, days = days, dates = vim.tbl_keys(days), scope = scope }
-  a.archive = origin and origin.kind == "archived"
+  a.page = "day"
   table.sort(a.dates)
   local buf = show(scope, { "" }, false, "Agenda")
   vim.bo.filetype = "dailylogagenda"
+  vim.bo.undolevels = -1
   ui.on_resize(function()
     view.draw(a)
   end)
@@ -23,6 +24,9 @@ function M.open(scope, day, show, edit, origin)
         local last = math.max(1, api.nvim_buf_line_count(buf) - api.nvim_win_get_height(0) + 1)
         if vim.fn.line("w0") > last then
           vim.fn.winrestview({ topline = last })
+        end
+        if a.pin then
+          a.pin(math.min(vim.fn.line("w0"), last))
         end
       end
     end,
@@ -54,21 +58,97 @@ function M.open(scope, day, show, edit, origin)
       a.previous = a.index
     end
     a.index = rec and index or 0
-    api.nvim_win_set_cursor(0, rec and { rec.row, rec.indent or 2 } or a.cursor)
+    if not rec and a.pin then
+      a.pin(1)
+    end
+    api.nvim_win_set_cursor(0, rec and { rec.row, (rec.indent or 2) - 1 } or a.cursor)
     if not rec then
       vim.fn.winrestview({ topline = 1 })
     end
     view.focus(a)
   end
+  local function location()
+    local rec = a.entries[a.index]
+    return {
+      agenda = a.day,
+      page = a.page,
+      query = a.query,
+      back = a.back,
+      source = rec and rec.day,
+      line = rec and rec.item.line,
+      revision = rec and a.days[rec.day].revision,
+      kind = rec and rec.item.kind,
+      text = rec and rec.item.text,
+    }
+  end
+  local function restore(pos, strict)
+    a.day, a.page, a.query, a.back = pos.agenda, pos.page, pos.query, pos.back
+    a.index, a.previous, a.moving = 0, nil, nil
+    view.draw(a)
+    if not pos.source then
+      return
+    end
+    if pos.first then
+      if a.days[pos.source] and a.days[pos.source].revision == pos.revision then
+        for i = #a.entries, 1, -1 do
+          local rec = a.entries[i]
+          if rec.day == pos.source and rec.item.line >= pos.first and rec.item.line <= pos.line then
+            focus(i)
+            return
+          end
+        end
+      end
+      return
+    end
+    -- A checkbox changes kind when completed. After an external insert,
+    -- prefer the same text over a new item that inherited the line number.
+    local nearest, distance, same_line
+    for i, rec in ipairs(a.entries) do
+      local item = rec.item
+      if
+        rec.day == pos.source
+        and (item.kind == pos.kind or rec.checkbox and (pos.kind == "task" or pos.kind == "done"))
+      then
+        local delta = math.abs(item.line - pos.line)
+        if delta == 0 then
+          same_line = i
+        end
+        if item.text == pos.text and (not distance or delta < distance) then
+          nearest, distance = i, delta
+        end
+      end
+    end
+    focus(strict and (nearest or 0) or same_line or nearest or 0)
+  end
   local function choose(date)
-    a.day, a.index, a.previous, a.archive = date, 0, nil, false
+    a.day, a.index, a.previous = date, 0, nil
+    if not a.moving then
+      a.page, a.query, a.back = "day", nil, nil
+    end
     view.draw(a)
   end
-  local function reload()
+  local function page(name, query)
+    if name == "day" or (a.page == name and not query) then
+      if a.back then
+        restore(a.back)
+      else
+        focus(0)
+      end
+      return
+    end
+    a.back = a.back or location()
+    a.page, a.query, a.index, a.previous = name, query, 1, nil
+    view.draw(a)
+  end
+  local function reload(pos, strict)
     a.days = notes.agenda(scope.dir, scope.repo)
     a.dates = vim.tbl_keys(a.days)
     table.sort(a.dates)
-    view.draw(a)
+    if pos then
+      restore(pos, strict)
+    else
+      view.draw(a)
+    end
   end
   local function move(step)
     if a.index > 0 and math.abs(step) == 7 then
@@ -77,50 +157,52 @@ function M.open(scope, day, show, edit, origin)
       choose(dates.shift(a.day, step))
     end
   end
-  local function location()
+  local function reschedule()
     local rec = a.entries[a.index]
-    if rec then
-      return {
-        line = rec.item.line,
-        revision = a.days[rec.day].revision,
-        agenda = a.day,
-        source = rec.day,
-        kind = rec.item.kind,
-      }
+    if rec and rec.checkbox then
+      a.moving = location()
+      local today = dates.resolve()
+      choose(rec.day < today and today or dates.shift(rec.day, 1))
     end
   end
   local function enter()
-    local entry = location()
-    if entry then
+    if a.moving then
+      local pos = a.moving
+      local token, line = notes.move(scope.dir, scope.repo, a.days, pos.source, pos.line, a.day)
+      a.undo = { token = token, pos = pos, message = "Moved to " .. a.day }
+      reload({ page = "day", agenda = a.day, source = a.day, line = line, kind = pos.kind })
+    elseif a.index > 0 then
+      local entry = location()
       edit(scope, "read", entry.source, entry)
     else
       edit(scope, "todo", a.day)
     end
   end
-  local function toggle()
+  local function change(action, message)
     local rec = a.entries[a.index]
-    if rec and rec.checkbox then
-      notes.toggle(a.days[rec.day], rec.item.line)
+    if rec and (rec.checkbox or action == notes.archive and a.page == "archive") then
+      local pos = location()
+      local token = action(a.days[rec.day], rec.item.line)
+      a.undo = { token = token, pos = pos, message = message }
       reload()
     end
   end
-  local function archive_task()
+  local function toggle()
     local rec = a.entries[a.index]
-    if not rec or not rec.button then
-      return
+    if rec and rec.checkbox then
+      change(notes.toggle, rec.item.kind == "done" and "Task reopened" or "Task completed")
     end
-    notes.archive(a.days[rec.day], rec.item.line)
-    reload()
   end
-  local function archive_view()
-    if a.archive then
-      a.index = a.before_archive or 0
-    else
-      a.before_archive, a.index = a.index, 1
+  local function archive_task()
+    change(notes.archive, a.page == "archive" and "Task restored" or "Task archived")
+  end
+  local function undo()
+    if a.undo then
+      local pos = a.undo.pos
+      notes.undo(a.undo.token)
+      a.undo = nil
+      reload(pos)
     end
-    a.archive = not a.archive
-    a.previous = nil
-    view.draw(a)
   end
   local function help()
     if a.help then
@@ -131,8 +213,12 @@ function M.open(scope, day, show, edit, origin)
     view.draw(a)
   end
   local actions = {}
-  local function map(key, desc, fn)
-    actions[key] = fn
+  local function map(key, desc, fn, during_move)
+    actions[key] = function()
+      if not a.moving or during_move then
+        fn()
+      end
+    end
     ui.bind("n", key, function()
       if a.help and key ~= "?" and key ~= "<Esc>" then
         if key == "j" or key == "<Down>" then
@@ -143,7 +229,7 @@ function M.open(scope, day, show, edit, origin)
         return
       end
       sync()
-      fn()
+      actions[key]()
     end, desc)
   end
   for key, step in pairs({
@@ -158,30 +244,32 @@ function M.open(scope, day, show, edit, origin)
   }) do
     map(key, "Move by day, week or row", function()
       move(step)
-    end)
+    end, true)
   end
   map("[", "Previous month", function()
     choose(dates.month(a.day, -1))
-  end)
+  end, true)
   map("]", "Next month", function()
     choose(dates.month(a.day, 1))
-  end)
+  end, true)
   map("t", "Today", function()
     choose(dates.resolve())
-  end)
+  end, true)
   map("g", "Go to date", function()
-    local q = vim.fn.input("Date or weekday: ")
+    local q = vim.fn.input("Date (fri, tomorrow, +3, YYYY-MM-DD): ")
     if q ~= "" then
       choose(dates.resolve(q))
     end
-  end)
+  end, true)
   map("r", "Refresh from disk", function()
     local dir, label = scope.dir, scope.label
     scope.refresh()
-    if scope.dir ~= dir or scope.label ~= label then
+    if scope.unavailable then
+      scope.pick(a.day, nil, scope.target)
+    elseif scope.dir ~= dir or scope.label ~= label then
       M.open(scope, a.day, show, edit, scope.dir == dir and location() or nil)
     else
-      reload()
+      reload(location(), true)
     end
   end)
   map("s", "Switch journal", function()
@@ -193,12 +281,13 @@ function M.open(scope, day, show, edit, origin)
       M.open(scope, a.day, show, edit, origin)
     end)
   end)
+  map("<C-p>", "Choose project", actions.P)
   map("+", "Create a named project", function()
     scope.add(a.day)
   end)
   map("H", "Jump to recent logs", function()
-    if a.archive then
-      archive_view()
+    if a.page ~= "day" then
+      page("day")
     end
     if a.history then
       focus(a.history)
@@ -220,20 +309,45 @@ function M.open(scope, day, show, edit, origin)
   map("<Tab>", "Switch calendar and agenda", function()
     focus(a.index > 0 and 0 or math.min(a.previous or 1, #a.entries))
   end)
-  map("<CR>", "Open entry or add task", enter)
+  map("<CR>", "Open entry or add task", enter, true)
+  map("e", "Edit selected entry", function()
+    if a.index > 0 and a.page ~= "archive" then
+      enter()
+      vim.cmd.startinsert({ bang = true })
+    end
+  end)
   map("<Space>", "Toggle current task", toggle)
   map("x", "Archive or restore task", archive_task)
-  map("A", "Show or hide archived tasks", archive_view)
+  map("m", "Reschedule task", reschedule)
+  map("u", "Undo last agenda change", undo)
+  map("D", "Day view", function()
+    page("day")
+  end)
+  map("A", "Show or hide archived tasks", function()
+    page("archive")
+  end)
+  map("O", "Show all open tasks", function()
+    page("open")
+  end)
+  map("/", "Find in journal", function()
+    local query = vim.trim(vim.fn.input("Find in journal: ")):gsub("%c", " ")
+    if query ~= "" then
+      page("find", query)
+    end
+  end)
   map("?", "Show or hide shortcuts", help)
   map("<Esc>", "Return to calendar", function()
     if a.help then
       help()
-    elseif a.archive then
-      archive_view()
+    elseif a.moving then
+      restore(a.moving)
+    elseif a.page ~= "day" then
+      page("day")
     else
       focus(0)
     end
-  end)
+  end, true)
+  actions.Esc, actions.Enter = actions["<Esc>"], actions["<CR>"]
 
   -- Only the same date or source record may receive a double-click. A single
   -- checkbox click can remove a row and put another task under the pointer.
@@ -247,7 +361,7 @@ function M.open(scope, day, show, edit, origin)
     local prior = clicked
     clicked = nil
     if double then
-      if prior and prior == a.day then
+      if prior and prior == a.day and not a.moving then
         edit(scope, "todo", a.day)
       elseif prior and prior == a.entries[a.index] then
         enter()
@@ -270,31 +384,27 @@ function M.open(scope, day, show, edit, origin)
     if not rec then
       return
     end
+    local selected = a.index == index
+    local cell = pos.wincol or api.nvim_strwidth(vim.fn.getline(pos.line):sub(1, col)) + 1
     focus(index)
-    if rec.button and pos.column >= rec.button and pos.column <= rec.button_end then
+    if selected and rec.archive_col and cell >= rec.archive_col and cell <= a.width - 2 then
       archive_task()
+    elseif selected and rec.move_col and cell >= rec.move_col and cell < rec.archive_col - 1 then
+      reschedule()
     elseif rec.checkbox and pos.column >= rec.checkbox and pos.column <= rec.checkbox + 2 then
       toggle()
     else
       clicked = rec
     end
   end
-  map("<LeftMouse>", "Select date or entry", click)
+  map("<LeftMouse>", "Select date or entry", click, true)
   map("<2-LeftMouse>", "Add task or open entry", function()
     click(true)
   end)
-  view.draw(a)
   if origin then
-    for i, rec in ipairs(a.entries) do
-      if
-        rec.day == origin.source
-        and rec.item.line == origin.line
-        and rec.item.kind == origin.kind
-      then
-        focus(i)
-        break
-      end
-    end
+    restore(origin)
+  else
+    view.draw(a)
   end
 end
 

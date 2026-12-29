@@ -2,13 +2,32 @@
 
 Capture a thought with `:Log`, schedule a task with `:LogTodo tomorrow`, and see the week in **`:Agenda`**. Press **+** in the agenda to create a project by name. Each journal keeps its own dated Markdown files. Checking off a task updates its original line.
 
-[![Daily Log demo showing how to add, complete, archive and restore a task](media/daily-log.gif)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
+![Day view with a selected task, progress, a monthly calendar and the available actions](media/agenda.png)
 
-[Watch the 19-second demo (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4) · [View the agenda screenshot](media/agenda.png)
+[Light theme](media/light.png) · [Standalone window](#standalone-window) · [Install](#install) · [Keys](#keys) · [Earlier demo (MP4)](https://raw.githubusercontent.com/agrippa1027/daily-log.nvim/main/media/daily-log.mp4)
 
-When the agenda is at least 74 columns wide, the calendar sits to the right of your entries. In narrower windows it moves above them. Press **?** for shortcuts, then **?** or **Esc** to return to the same row.
+## Start from the agenda
 
-Daily Log leaves your Neovim colorscheme in place. It uses the Hubbamax palette for dark backgrounds and switches to a light palette for light backgrounds. If you use Hubbamax with transparency enabled, Daily Log honors that setting.
+Choose a date with the arrows. Press **Enter** to add a task, **p** to plan a time block or **L** to write a log entry. Type straight away. **Ctrl-G** saves and takes you back to the agenda.
+
+Press **Tab** to reach your entries, then **↑/↓** to pick one. **Space** checks off a task. **e** starts typing at the end of an entry. **Enter** opens its original line for review. Press **?** for shortcuts or **Esc** to step back.
+
+- **Day** shows the selected date, unfinished work, the next seven days and recent logs. **D** returns here.
+- **Open** (**O**, capital O) brings together unfinished tasks from every date in this journal. See overdue tasks, today's work and future commitments together.
+- **Archive** (**A**) holds tasks you set aside. Select a task and press **x** to restore it.
+- **Find** (**/**) searches this journal across all dates, including completed tasks, plan subnotes and the full text of log entries. Type a phrase and press **Enter**. Matches are literal and case-insensitive. Search skips archived tasks, YAML frontmatter and fenced code.
+
+The calendar sits beside your entries at 74 columns and above them in narrower windows. Short, narrow windows show just the selected week. The coral marker follows the selected date, and a stroke marks the active view. Daily Log keeps your colorscheme and respects Hubbamax transparency.
+
+## Move a task to another day
+
+Select a task and press **m** or click **[Move]**. The calendar starts on today for overdue work, or the day after the task otherwise. Use the arrows, click a date or press **g** to enter a date. Review what's already planned, then press **Enter** to move or **Esc** to cancel.
+
+![Moving a task to a day with a meeting already scheduled](media/reschedule.png)
+
+A move places the original checkbox under **To-do** on the destination date. It works on single, top-level task lines. Edit the source note directly for nested or multiline tasks.
+
+**u** undoes the most recent toggle, archive, restore or move while the agenda is open. It checks the affected files for outside changes before writing. Undoing a move to a newly created day removes that file only if it is still unchanged and closed.
 
 ## Add a project by name
 
@@ -91,7 +110,7 @@ New entries show a prompt until you start typing. Prompts and save indicators st
 
 ## Add subnotes to a plan
 
-Press **p** in the agenda, type a plan, then press **Enter** and **Tab** to write a subnote. To add a subnote to the last plan, press **p** then **Ctrl-T** to indent the new bullet.
+Press **p** in the agenda and type a plan. **Shift-Enter** starts another plan item. **Enter** followed by **Tab** adds a subnote. To add a subnote to the last plan, press **p** then **Ctrl-T** to indent the new bullet.
 
 Under `## Plan`, you can indent plain text or Markdown bullets with tabs or spaces. Indent again to nest another level. In insert mode, **Ctrl-D** moves back one level.
 
@@ -107,7 +126,7 @@ Press **Ctrl-G** to see the plan and its indented subnotes in the agenda. Use **
 
 ## Archive a task
 
-Click **[Archive]** on an open or completed task, or select it with **Tab** and **j/k** and press **x**. The task disappears from the agenda, progress counts and calendar dots. On narrow screens the button reads **[×]**.
+Select an open or completed task with a click or **Tab** and **↑/↓**. Click **[Archive]** or press **x**. The task disappears from the agenda, progress counts and calendar dots. When space is tight, **[×]** archives and **[↶]** restores.
 
 Press **A** to see archived tasks across all dates in the current journal. Click **[Restore]** or press **x** to put a task back on its original date with its checkbox unchanged. **Esc** or **A** returns to the agenda.
 
@@ -133,13 +152,17 @@ With lazy.nvim, put these options in `opts`. If upgrading an existing lazy-loade
 
 ## Standalone window
 
-In a dedicated Neovim window, Daily Log remembers your chosen project across launches, even when a keyboard shortcut starts Neovim in your home directory. **Ctrl-P** saves the current note and opens the project list. Choose **Global journal** to make future captures global again.
+In a dedicated Neovim window, Daily Log remembers your chosen project across launches, even when a keyboard shortcut starts Neovim in your home directory. **Ctrl-P** saves the current note and opens the project list. Choose **Global journal** to make future captures global again. If a bound repository has moved, the shortcut opens the project list. Press **b** to repair the path or choose a different journal.
 
-![Standalone agenda with a full-height calendar sidebar and project shortcuts](media/standalone.png)
+![Daily Log running in Ghostty with a monthly calendar and project shortcuts](media/standalone.png)
+
+**Ctrl-G** saves and selects the new entry in the agenda. If you enter a checklist, it selects the last task you filled in. **Esc** stops typing. From normal mode, **Esc** saves and returns to the agenda. The note header keeps the journal name visible and shows the date when the heading scrolls offscreen.
 
 In your launcher, put the plugin on `runtimepath` and pass `standalone = true` and an `on_close` callback to `setup`. This also works with `--noplugin`.
 
 For an edge-to-edge sidebar, set `vim.opt.cmdheight = 0` and `vim.opt.laststatus = 2` in the launcher's Neovim config. The command line appears on demand and the shortcut bar stays visible. In Ghostty, pass `--window-padding-color=extend-always` to extend the sidebar color through the window padding.
+
+**F12** saves and dismisses the standalone window, including while typing. To use **⌘W** with Ghostty, pass `--keybind=super+w=csi:24~` to the dedicated window and set `close_key = "⌘W"` in `setup`. The option labels the shortcut in the footer and help. The terminal handles the binding.
 
 ## Commands
 
@@ -153,7 +176,7 @@ For an edge-to-edge sidebar, set `vim.opt.cmdheight = 0` and `vim.opt.laststatus
 | `:LogTodo [date]` | `:ProjectTodo [date]` | A new Markdown checkbox |
 | `:LogPlan [date]` | `:ProjectPlan [date]` | A blank plan item for a time block such as `14:00–15:00 Review` |
 
-Dates default to today. Use `today`, `tomorrow`, a weekday such as `fri` or `Friday`, or an ISO date such as `2026-12-18`. A weekday matches the next occurrence including today.
+Dates default to today. Use `today`, `tomorrow`, `yesterday`, a weekday such as `fri` or `Friday`, or an ISO date such as `2026-12-18`. A weekday matches the next occurrence including today. Offsets count from today. Try `+3` or `+3d` for three days ahead and `-1w` for last week.
 
 ## Keys
 
@@ -167,7 +190,9 @@ These bindings apply inside the Daily Log window.
 | Enter on a date or `a` | Add a task |
 | `L` | Write a timestamped log entry for the selected day |
 | `p` / `o` | Add a plan item or open the day |
-| `P` / `+` | Choose a journal or create a project |
+| `P` or Ctrl-P / `+` | Choose a journal or create a project |
+| `D` / `O` / `A` | Day, all open tasks or archived tasks |
+| `/` | Find text across the current journal |
 | `s` | Switch journals and keep the date. Opens the picker if no project is available |
 | `H` / `G` | Jump to recent logs or the last entry |
 | Tab | Switch between the calendar and the last focused agenda row |
@@ -175,7 +200,9 @@ These bindings apply inside the Daily Log window.
 | `j` / `k` on a row | Move down or up |
 | Space / Enter on a row | Toggle a task or open its source line |
 | `x` on a task | Archive the task or restore it from the archive |
-| `A` | Open or close the current journal's archive |
+| `e` | Start typing at the end of an active entry |
+| `m` | Choose another date for a task. Enter confirms, Esc cancels |
+| `u` | Undo the last task change in the agenda |
 | `r` | Refresh from disk |
 | `q` | Close the agenda |
 
@@ -190,6 +217,8 @@ A dot marks a day with an open task or plan. With mouse support enabled, click a
 | Ctrl-G | Save and return to the agenda. Entries opened from a row return to the original date and row when possible |
 | Ctrl-P in standalone mode | Save and choose a project |
 | Enter in task capture | Start another task. Enter again on the empty checkbox to end the list |
+| Shift-Enter in plan capture | Start another plan item |
+| F12 in standalone mode | Save and close |
 | Ctrl-C | Leave insert mode for normal Vim editing |
 | Space in normal mode | Toggle the checkbox on the current line |
 | `q` in normal mode | Save and close |

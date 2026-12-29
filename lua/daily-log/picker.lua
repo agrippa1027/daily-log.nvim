@@ -26,10 +26,11 @@ end
 
 -- The picker owns the cursor. Look up the row at action time so that a Vim
 -- search, a mouse click or re-sorting after a rename always targets that row.
-function M.open(scope, day, show, on_back, initial_archive)
-  local archived = not not initial_archive
+function M.open(scope, day, show, on_back, initial)
+  local archived = initial and initial.archived or false
+  local missing = initial and not archived and initial.dir
   local items, buttons, archived_count, notice
-  local focus_dir = { [false] = scope.dir, [true] = initial_archive and initial_archive.dir }
+  local focus_dir = { [false] = missing or scope.dir, [true] = archived and initial.dir }
   local buf = show(scope, { "" }, false, "Projects", "Daily Log")
   vim.bo.filetype = "dailylogprojects"
   vim.wo.cursorline = true
@@ -38,7 +39,7 @@ function M.open(scope, day, show, on_back, initial_archive)
     return api.nvim_win_get_cursor(0)[1] - header
   end
   local function focus(i)
-    api.nvim_win_set_cursor(0, { header + math.max(1, math.min(#items, i)), 2 })
+    api.nvim_win_set_cursor(0, { header + math.max(1, math.min(#items, i)), 1 })
   end
   local function render()
     local width = api.nvim_win_get_width(0)
@@ -67,17 +68,17 @@ function M.open(scope, day, show, on_back, initial_archive)
     row()
     row("  ")
     local tab = archived and "[A Projects]" or ("[A Archived · " .. archived_count .. "]")
-    local title = archived and "Archived projects" or "Projects"
-    if api.nvim_strwidth(title .. tab) + 6 > width then
-      title = archived and "Archived" or "Projects"
+    local title = archived and "ARCHIVED PROJECTS" or "PROJECTS"
+    if api.nvim_strwidth(title .. tab) + 8 > width then
+      title = archived and "ARCHIVED" or "PROJECTS"
       tab = archived and "[A Back]" or "[A Archive]"
-      if #title + #tab + 5 > width then
+      if #title + #tab + 7 > width then
         tab = "[A]"
       end
     end
-    span(ui.clip(title, width - api.nvim_strwidth(tab) - 5), "Title")
+    span(" " .. ui.clip(title, width - api.nvim_strwidth(tab) - 7) .. " ", "Marker")
     align(width - api.nvim_strwidth(tab) - 2)
-    span(tab, "Key", "switch")
+    span(tab, "Stroke", "switch")
 
     local hint = archived and "Restore a project to use it again."
       or scope.standalone and "Shortcuts use the selected journal."
@@ -86,13 +87,22 @@ function M.open(scope, day, show, on_back, initial_archive)
       hint = archived and "r rename  x restore" or "b repo  r rename  x archive"
     end
     row("  ")
-    span(ui.clip(notice or hint, width - 3), notice and "Key" or "Muted")
+    if missing and not archived then
+      hint = width >= 62 and "Repository unavailable. Press b to repair or choose Global."
+        or width >= 40 and "Missing repo. b repair or pick Global"
+        or "b repair  or Global"
+      span(ui.clip(hint, width - 3), "Accent")
+    else
+      span(ui.clip(notice or hint, width - 3), notice and "Key" or "Muted")
+    end
     row()
 
     for _, item in ipairs(items) do
       local active = item.dir == scope.dir
+      local unavailable = missing and item.dir == missing
       local project = item.manual or item.root
-      local detail = item.root and (active and "Active folder" or "Current folder")
+      local detail = unavailable and "Unavailable"
+        or item.root and (active and "Active folder" or "Current folder")
         or item.repo and scope.source and item.repo == scope.source.root and "Current repo"
         or item.repo and vim.fs.basename(item.repo)
         or active and "Active"
@@ -114,22 +124,23 @@ function M.open(scope, day, show, on_back, initial_archive)
       end
       local room = right - 6 - (detail ~= "" and detail_width + 2 or 0)
       row("  ")
-      span(item.add and "+" or active and "●" or " ", "Key")
+      local symbol = unavailable and "!" or item.add and "+" or active and "●" or " "
+      span(symbol, item.add and "Key" or "Accent")
       span("  ")
-      span(ui.clip(item.name, room), item.add and "Key" or active and "Title" or nil)
+      span(ui.clip(item.name, room), item.add and "Key" or active and "Nav" or nil)
       if detail ~= "" then
         align(right - detail_width - 2)
-        span(detail, active and "Key" or "Muted")
+        span(detail, unavailable and "Accent" or active and "Key" or "Muted")
       end
       if project then
         align(right)
         if not archived then
-          span(bind, "Key", "bind")
+          span(bind, unavailable and "Marker" or "Muted", "bind")
           span("  ")
         end
         span(rename, "Muted", "rename")
         span("  ")
-        span(action, archived and "Todo" or "Past", "archive")
+        span(action, archived and "Key" or "Muted", "archive")
       elseif item.add and width >= 31 then
         span("  ")
         span("[Bind repo]", "Key", "bind")
@@ -157,7 +168,13 @@ function M.open(scope, day, show, on_back, initial_archive)
         { end_col = m[3], hl_group = "DailyLog" .. m[4] }
       )
     end
-    if archived and #items == 0 then
+    if missing and not archived then
+      ui.footer(
+        "  ↑ ↓ move   b edit repository   Enter open journal   q close  ",
+        " b edit repo   Enter open   q close ",
+        " b fix  Enter open  q "
+      )
+    elseif archived and #items == 0 then
       ui.footer("  A or Esc back to projects   + new project   q close  ", " Esc back  + new  q ")
     elseif archived then
       ui.footer(
@@ -177,6 +194,7 @@ function M.open(scope, day, show, on_back, initial_archive)
 
   local function reload(preferred)
     scope.refresh()
+    missing = missing or scope.unavailable and scope.dir
     local records, count = journals.list(scope.root, archived)
     -- Bound projects already appear in the list of named journals.
     local folder = scope.folder and not scope.folder.manual and scope.folder
@@ -250,6 +268,9 @@ function M.open(scope, day, show, on_back, initial_archive)
         scope.choose(day, updated)
         return
       end
+      if item.dir == missing then
+        missing = nil
+      end
       if moved then
         notice = "Moved " .. moved .. (moved == 1 and " note to " or " notes to ") .. updated.dir
       else
@@ -272,6 +293,9 @@ function M.open(scope, day, show, on_back, initial_archive)
       reload()
     else
       journals.archive(scope.root, item)
+      if item.dir == missing then
+        missing = nil
+      end
       focus_dir[true] = item.dir
       notice = item.dir == scope.dir and "Project archived. Global journal is now active."
         or "Project archived. Press A to restore."
@@ -297,7 +321,7 @@ function M.open(scope, day, show, on_back, initial_archive)
       manage(i, "archive")
     elseif item.add then
       add()
-    elseif item.dir == scope.dir then
+    elseif item.dir == scope.dir and item.dir ~= missing then
       on_back()
     else
       scope.choose(day, i ~= 1 and item or nil)
