@@ -132,7 +132,7 @@ local function show(scope, lines, writable, caption, label)
 end
 
 local function edit(scope, mode, day, entry)
-  local note = notes.draft(scope.dir, mode, day, entry)
+  local note = notes.draft(scope.dir, mode, day, entry, scope.repo)
   local action = ({ capture = "New entry", todo = "New task", plan = "New plan" })[mode]
   local b = show(scope, note.lines, true, action and action .. "   " .. day or day)
   editor = note
@@ -195,8 +195,8 @@ end
 -- Refresh by ID, including the quick-switch target remembered while in Global.
 -- Only an explicit selection should change the launcher's persisted choice.
 local function refresh(scope)
-  if scope.folder then
-    scope.folder = journals.folder(scope.root, scope.folder)
+  if scope.source then
+    scope.folder = journals.for_folder(scope.root, scope.source)
   end
   local target = scope.target
   if target and target.manual then
@@ -211,11 +211,19 @@ local function refresh(scope)
   end
   scope.target = target
   scope.dir = scope.project and target.dir or scope.root
+  scope.repo = scope.project and target.repo or nil
   scope.label = scope.project and "Project · " .. target.name or "Daily Log · Global"
   if active == scope and api.nvim_get_current_buf() == buf then
     set_journal(scope)
   end
   return archived
+end
+
+local function source_folder()
+  if not opts.standalone then
+    return api.nvim_get_current_buf() == buf and active.source
+      or projects.resolve(opts.dir, opts.project_markers)
+  end
 end
 
 local function current_scope(requested)
@@ -226,7 +234,7 @@ local function current_scope(requested)
     -- selection identifies a project there, even after the process exits.
     selected = journals.selected(opts.dir)
   else
-    folder = session and session.folder or projects.resolve(opts.dir, opts.project_markers)
+    folder = source_folder()
   end
   local kind = requested or selected or opts.default_scope
   local project
@@ -239,7 +247,7 @@ local function current_scope(requested)
   end
   local scope = {
     root = opts.dir,
-    folder = folder,
+    source = folder,
     target = project or (session and session.target) or folder,
     project = project ~= nil,
     standalone = opts.standalone,
@@ -260,8 +268,8 @@ local function current_scope(requested)
       end
     end, archived)
   end
-  function scope.add(date)
-    M.add_project(nil, date)
+  function scope.add(date, bind)
+    M.add_project(nil, date, bind)
   end
   function scope.choose(date, record)
     M.agenda(date, record or "global")
@@ -282,7 +290,7 @@ local function current_scope(requested)
   return scope, archived
 end
 
-local function open(mode, query, requested, name)
+local function open(mode, query, requested, name, repo)
   vim.cmd.stopinsert()
   local day = dates.resolve(query)
   -- If the window was closed outside our mappings, recover unsaved work.
@@ -299,11 +307,19 @@ local function open(mode, query, requested, name)
     return
   end
   if mode == "add" then
+    local folder = repo == true and source_folder()
     if not name or name == "" then
-      name = vim.fn.input("New project name: ")
+      local prompt = repo and "New project name: " or "New project name (P then b to bind later): "
+      name = vim.fn.input(prompt, folder and folder.name or "")
     end
     if vim.trim(name) == "" then
       return
+    end
+    if repo == true then
+      repo = picker.repository(folder)
+      if not repo then
+        return
+      end
     end
   end
   if mode == "projects" and api.nvim_get_current_buf() == buf then
@@ -312,7 +328,7 @@ local function open(mode, query, requested, name)
   end
   save()
   if mode == "add" then
-    requested = journals.add(opts.dir, name)
+    requested = journals.add(opts.dir, name, repo)
     mode = "agenda"
   end
   local scope, archived = current_scope(requested)
@@ -331,8 +347,8 @@ local function open(mode, query, requested, name)
 end
 
 M.open = ui.guard(open)
-function M.add_project(name, day)
-  return M.open("add", day, nil, name)
+function M.add_project(name, day, repo)
+  return M.open("add", day, nil, name, repo)
 end
 function M.log(scope)
   return M.open("capture", nil, scope)

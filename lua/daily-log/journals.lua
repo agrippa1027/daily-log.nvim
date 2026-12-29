@@ -51,25 +51,41 @@ local function write(path, value)
   error(err or message or "Could not save project metadata.", 0)
 end
 
-local function metadata(record)
-  local stat = uv.fs_lstat(record.dir)
+-- The store owns the project ID and private metadata. Only the directory
+-- used for dated notes changes when a project is bound to a repository.
+local function metadata(record, repo)
+  local stat = uv.fs_lstat(record.store)
   if not stat then
     return record.root and record or nil
   end
   if stat.type ~= "directory" then
     return nil
   end
-  record.name = read(join(record.dir, ".name")) or record.name
-  record.archived = uv.fs_lstat(join(record.dir, ".archived")) and true or nil
+  if record.manual then
+    local path = join(record.store, ".repo")
+    if uv.fs_lstat(path) then
+      record.repo = read(path)
+      if not record.repo then
+        return nil
+      end
+      record.dir = projects.log_dir(record.repo)
+    end
+    if repo and record.repo ~= repo then
+      return nil
+    end
+  end
+  record.name = read(join(record.store, ".name")) or record.name
+  record.archived = uv.fs_lstat(join(record.store, ".archived")) and true or nil
   return record.name and record or nil
 end
 
-function M.get(dir, id)
+function M.get(dir, id, repo)
   -- Only manual journals have a 16-digit digest. Folder journals can also
   -- start with "manual-" but always end in 12 digits.
   local digest = type(id) == "string" and id:match("^manual%-[%w._\128-\255-]+%-(%x+)$")
   if digest and #digest == 16 then
-    return metadata({ id = id, dir = join(dir, "projects", id), manual = true })
+    local store = join(dir, "projects", id)
+    return metadata({ id = id, store = store, dir = store, manual = true }, repo)
   end
 end
 
@@ -99,6 +115,7 @@ local function current(dir, record)
   if
     not fresh
     or fresh.dir ~= record.dir
+    or fresh.store ~= record.store
     or fresh.name ~= record.name
     or fresh.archived ~= record.archived
   then
@@ -107,17 +124,37 @@ local function current(dir, record)
   return fresh
 end
 
-local function all(dir)
+local function all(dir, repo)
   local result = {}
   local path = join(dir, "projects")
   if uv.fs_stat(path) then
     for id, kind in vim.fs.dir(path) do
       if kind == "directory" then
-        result[#result + 1] = M.get(dir, id)
+        result[#result + 1] = M.get(dir, id, repo)
       end
     end
   end
   return result
+end
+
+-- An explicit binding takes precedence over the automatic folder journal.
+-- The original folder journal remains available when the binding is removed.
+function M.for_folder(dir, folder)
+  return all(dir, folder.root)[1] or M.folder(dir, folder)
+end
+
+local function repository(dir, path, except)
+  local repo = projects.repository(path)
+  projects.check_repo(repo)
+  if projects.log_dir(repo) == vim.fs.normalize(vim.fn.resolve(dir)) then
+    error("That repository would use the global journal directory.", 0)
+  end
+  for _, record in ipairs(all(dir, repo)) do
+    if record.id ~= except then
+      error("Repository already bound to “" .. record.name .. "”.", 0)
+    end
+  end
+  return repo
 end
 
 local function matching(dir, name, except)
@@ -132,10 +169,14 @@ local function matching(dir, name, except)
   end
 end
 
-function M.add(dir, name)
+function M.add(dir, name, repo_path)
   name = label(name)
   local existing = matching(dir, name)
+  local repo = repo_path and repository(dir, repo_path, existing and existing.id)
   if existing then
+    if repo and repo ~= existing.repo then
+      error("Project already exists. Press b in :LogProjects to change its repository.", 0)
+    end
     return existing
   end
   local id, path
@@ -147,12 +188,58 @@ function M.add(dir, name)
   until not uv.fs_lstat(path)
   vim.fn.mkdir(join(dir, "projects"), "p", 448)
   assert(uv.fs_mkdir(path, 448))
-  local ok, err = pcall(write, join(path, ".name"), name)
+  local ok, err = pcall(function()
+    if repo then
+      write(join(path, ".repo"), repo)
+    end
+    write(join(path, ".name"), name)
+  end)
   if not ok then
+    if repo then
+      uv.fs_unlink(join(path, ".repo"))
+    end
     uv.fs_rmdir(path)
     error(err, 0)
   end
-  return { id = id, name = name, dir = path, manual = true }
+  return M.get(dir, id)
+end
+
+function M.bind(dir, record, path, options)
+  options = options or {}
+  local fresh = current(dir, record)
+  if fresh.archived or (fresh.root and not (path and options.name)) then
+    error("Choose an active project.", 0)
+  end
+  local marker = join(fresh.store, ".repo")
+  if not path then
+    if fresh.repo then
+      assert(uv.fs_unlink(marker))
+    end
+    return M.get(dir, fresh.id)
+  end
+
+  local repo = repository(dir, path, fresh.id)
+  if fresh.root and matching(dir, label(options.name)) then
+    error("Project already exists. Select it and press b to bind its own notes.", 0)
+  end
+  local function bind()
+    -- The picker can be open while another session edits this project.
+    current(dir, fresh)
+    if fresh.root then
+      return M.add(dir, options.name, repo)
+    end
+    if fresh.repo == repo then
+      return fresh
+    end
+    write(marker, repository(dir, repo, fresh.id))
+    return M.get(dir, fresh.id)
+  end
+  if options.choose then
+    -- Accepting the same path lets someone move notes they previously kept.
+    local source = fresh.repo == repo and { dir = fresh.store } or fresh
+    return require("daily-log.move").on_bind(source, repo, options.choose, bind)
+  end
+  return bind()
 end
 
 function M.list(dir, archived)
@@ -196,8 +283,8 @@ function M.rename(dir, record, name)
     error("A project with that name already exists.", 0)
   end
   if name ~= fresh.name then
-    vim.fn.mkdir(fresh.dir, "p", 448)
-    write(join(fresh.dir, ".name"), name)
+    vim.fn.mkdir(fresh.store, "p", 448)
+    write(join(fresh.store, ".name"), name)
     fresh.name = name
   end
   return fresh
@@ -208,8 +295,8 @@ function M.archive(dir, record)
   if fresh.archived then
     error("Project is already archived.", 0)
   end
-  vim.fn.mkdir(fresh.dir, "p", 448)
-  local marker = join(fresh.dir, ".archived")
+  vim.fn.mkdir(fresh.store, "p", 448)
+  local marker = join(fresh.store, ".archived")
   write(marker, "1")
   if fresh.manual and read(join(dir, "projects", ".selected")) == fresh.id then
     local ok, err = pcall(M.select, dir, nil)
@@ -227,7 +314,7 @@ function M.restore(dir, record)
   if not fresh.archived then
     error("Project is already active.", 0)
   end
-  assert(uv.fs_unlink(join(fresh.dir, ".archived")))
+  assert(uv.fs_unlink(join(fresh.store, ".archived")))
   fresh.archived = nil
   return fresh
 end

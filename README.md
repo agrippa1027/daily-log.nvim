@@ -16,6 +16,23 @@ Daily Log leaves your Neovim colorscheme in place. It uses the Hubbamax palette 
 2. Press **a** for a task, **p** for a time block, or **L** for a log entry. **Ctrl-G** saves and takes you back to the agenda.
 3. Press **P** to switch journals. Use **↑/↓** or **j/k** and **Enter**, search with **/**, or click a name. **Esc** returns to the same agenda row. Press **s** in a project to return to the global journal.
 
+## Keep a project's notes in its repository
+
+Open a file in the repository and run **`:LogProjectAdd! My App`**. Check the suggested repository root and press **Enter**. Saving a note now writes `<repo>/.daily-log/YYYY-MM-DD.md`. The folder appears on the first save.
+
+You can also use **P** in the agenda or run **`:LogProjects`**.
+
+- Select an existing project and press **b** to bind it. On **New project** or **Current folder**, **b** creates a named project with a repository.
+- Enter the repository root, such as `~/dev/my-app`. **Tab** completes directories. **Ctrl-U** clears the suggested path and **Esc** cancels.
+- If the project has daily notes, the prompt shows how many and where they would go. Choose **Move to repository** to bring them along, **Keep in place** (the default) to bind without moving them, or **Cancel** to leave the project unchanged.
+- To move notes you previously kept in the named project, press **b** again and accept the same path. You can also enter a new path after moving a checkout, or enter `-` to unbind.
+
+When Daily Log detects that root, `:ProjectAgenda`, `:ProjectLog` and the other project commands use the bound journal. You can also open it by name from any folder or the standalone window. Each repository can be bound to one named project at a time.
+
+**Move to repository** transfers dated Markdown files, including tasks, plans and archived entries. Draft copies, symbolic links and project settings stay in place. If a destination file already exists, the move stops before changing any files or the binding. Unbinding leaves moved notes in the repository.
+
+To keep your notes out of Git, add `/.daily-log/` to the repository's ignore rules before moving or writing notes.
+
 ## Rename or archive a project
 
 Press **P** in the agenda or run `:LogProjects`. Select a project and use the buttons on its row or these keys.
@@ -24,6 +41,7 @@ Press **P** in the agenda or run `:LogProjects`. Select a project and use the bu
 
 | In the project picker | Action |
 | --- | --- |
+| `b` | Bind a repository, edit its path or unbind it. |
 | `r` | Rename the selected project. Enter the new name and press **Enter**, or **Esc** to cancel. |
 | `x` | Archive the project, keeping all its notes and tasks. |
 | `A` | Switch between projects and archived projects. |
@@ -125,7 +143,7 @@ For an edge-to-edge sidebar, set `vim.opt.cmdheight = 0` and `vim.opt.laststatus
 
 ## Commands
 
-`:LogProjects [date]` opens the journal picker. `:LogProjectAdd [name]` creates or reopens a named project. Leaving out the name opens a prompt.
+`:LogProjects [date]` opens the journal picker. `:LogProjectAdd [name]` creates or reopens a named project. Leaving out the name opens a prompt. Use `:LogProjectAdd! [name]` to choose a repository for a new project.
 
 | Default journal | Current project | Opens |
 | --- | --- | --- |
@@ -178,10 +196,11 @@ A dot marks a day with an open task or plan. With mouse support enabled, click a
 
 ## Files and conflicts
 
-Global notes live in `<dir>/YYYY-MM-DD.md`. Each project has a separate directory under `<dir>/projects/`. Run `:echo b:daily_log_dir` inside Daily Log to see the active journal folder.
+Global notes live in `<dir>/YYYY-MM-DD.md`. Projects use separate directories under `<dir>/projects/` by default. Run `:echo b:daily_log_dir` inside Daily Log to see the active journal folder.
 
 - Named projects use the name you enter. Reusing a name with different capitalization opens the same journal. Archived names stay reserved until you restore or rename the project. A hidden `.name` file stores the label, and `.archived` marks an archived journal. Standalone mode remembers your choice in `projects/.selected`.
-- Folder-based projects use the resolved folder path. Two folders called `app` have separate histories. Moving or renaming a folder changes its ID. A named project and a folder with the same name are separate journals.
+- Bound projects keep the resolved repository path in `.repo` beside `.name`. Only the Markdown files live in `<repo>/.daily-log/`. If the repository is unavailable, use **b** in `:LogProjects` to update the path.
+- Folder-based projects use the resolved folder path. Two folders called `app` have separate histories. Moving or renaming a folder changes its ID. Matching names alone do not bind a named project to a folder.
 
 The agenda collects checkboxes throughout the note and skips YAML frontmatter and fenced code blocks. Time blocks are plain text. An example day looks like this.
 

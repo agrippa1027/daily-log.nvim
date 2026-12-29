@@ -1,5 +1,6 @@
 local uv = vim.uv
 local dates = require("daily-log.dates")
+local projects = require("daily-log.projects")
 local M = {}
 local bom = "\239\187\191"
 local stale_agenda = "Day changed. Refresh the agenda with r."
@@ -44,8 +45,13 @@ local function check_buffer(path)
   return id
 end
 
-local function write(path, lines, original, action)
+local function write(note, lines, action)
+  local path = note.path
+  if note.repo then
+    projects.check_repo(note.repo, path)
+  end
   local copy = action == "copy"
+  local original = not copy and note.revision or nil
   local changed = action == "agenda" and stale_agenda
     or "Day changed on disk. Use :SaveCopy to keep your draft."
   local buf = copy and -1 or check_buffer(path)
@@ -201,8 +207,11 @@ local function end_of(lines, range)
   return pos
 end
 
-function M.draft(directory, mode, day, entry)
+function M.draft(directory, mode, day, entry, repo)
   local path = vim.fs.joinpath(directory, day .. ".md")
+  if repo then
+    projects.check_repo(repo, path)
+  end
   check_buffer(path)
   local data = read(path)
   if entry and entry.revision ~= data then
@@ -232,16 +241,23 @@ function M.draft(directory, mode, day, entry)
       table.insert(lines, row, task and "- [ ] " or "- ")
     end
   end
-  return { path = path, day = day, revision = data, lines = lines, line = math.max(1, row) }
+  return {
+    path = path,
+    repo = repo,
+    day = day,
+    revision = data,
+    lines = lines,
+    line = math.max(1, row),
+  }
 end
 
 function M.save(note, lines, action)
-  note.revision = write(note.path, lines, note.revision, action)
+  note.revision = write(note, lines, action)
   note.lines = lines
 end
 
 function M.copy(note, lines)
-  local _, path = write(note.path, lines, nil, "copy")
+  local _, path = write(note, lines, "copy")
   return path
 end
 
@@ -314,20 +330,29 @@ local function extract(data)
   return items, logs, archived
 end
 
-function M.agenda(directory)
+function M.agenda(directory, repo)
   local days = {}
+  if repo then
+    projects.check_repo(repo)
+  end
   if not uv.fs_stat(directory) then
     return days
   end
   for name, kind in vim.fs.dir(directory) do
     local day = name:match("^(%d%d%d%d%-%d%d%-%d%d)%.md$")
-    if (kind == "file" or kind == "link") and day and dates.time(day) then
+    if (kind == "file" or (not repo and kind == "link")) and day and dates.time(day) then
       local path = vim.fs.joinpath(directory, name)
       local data = read(path)
       if data then
         local items, logs, archived = extract(data)
-        days[day] =
-          { path = path, revision = data, items = items, logs = logs, archived = archived }
+        days[day] = {
+          path = path,
+          repo = repo,
+          revision = data,
+          items = items,
+          logs = logs,
+          archived = archived,
+        }
       end
     end
   end

@@ -6,7 +6,7 @@ local view = require("daily-log.agenda_view")
 local M = {}
 
 function M.open(scope, day, show, edit, origin)
-  local days = notes.agenda(scope.dir)
+  local days = notes.agenda(scope.dir, scope.repo)
   local a = { day = day, index = 0, days = days, dates = vim.tbl_keys(days), scope = scope }
   a.archive = origin and origin.kind == "archived"
   table.sort(a.dates)
@@ -65,7 +65,7 @@ function M.open(scope, day, show, edit, origin)
     view.draw(a)
   end
   local function reload()
-    a.days = notes.agenda(scope.dir)
+    a.days = notes.agenda(scope.dir, scope.repo)
     a.dates = vim.tbl_keys(a.days)
     table.sort(a.dates)
     view.draw(a)

@@ -44,6 +44,6 @@ command("ProjectPlan", "plan", "Plan a project time block on a date", true, "pro
 command("LogProjects", "projects", "Choose a journal or create a project", true)
 if vim.fn.exists(":LogProjectAdd") ~= 2 then
   vim.api.nvim_create_user_command("LogProjectAdd", function(args)
-    require("daily-log").add_project(args.args)
-  end, { nargs = "*", desc = "Create a project by name" })
+    require("daily-log").add_project(args.args, nil, args.bang)
+  end, { nargs = "*", bang = true, desc = "Create a project by name, with ! to bind a repository" })
 end

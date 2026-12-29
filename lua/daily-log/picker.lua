@@ -5,6 +5,25 @@ local ns = api.nvim_create_namespace("daily-log-projects")
 local M = {}
 local header = 4
 
+function M.repository(folder, repo)
+  local prompt = repo and "Repository (- to unbind): " or "Repository (notes in .daily-log/): "
+  local path = vim.fn.input(prompt, repo or (folder and folder.root) or "", "dir")
+  path = vim.trim(path)
+  if path ~= "" then
+    return path
+  end
+end
+
+local function choose_notes(count, source, destination)
+  local what = count == 1 and "1 daily note" or count .. " daily notes"
+  local answer = vim.fn.confirm(
+    "Move " .. what .. " when binding this project?\nFrom " .. source .. "\nTo " .. destination,
+    "&Keep in place\n&Move to repository\n&Cancel",
+    1
+  )
+  return ({ "keep", "move" })[answer]
+end
+
 -- The picker owns the cursor. Look up the row at action time so that a Vim
 -- search, a mouse click or re-sorting after a rename always targets that row.
 function M.open(scope, day, show, on_back, initial_archive)
@@ -23,7 +42,7 @@ function M.open(scope, day, show, on_back, initial_archive)
   end
   local function render()
     local width = api.nvim_win_get_width(0)
-    local compact = width < 40
+    local compact = width < 52
     local lines, marks = {}, {}
     buttons = {}
     local function row(text)
@@ -64,7 +83,7 @@ function M.open(scope, day, show, on_back, initial_archive)
       or scope.standalone and "Shortcuts use the selected journal."
       or "Choose a journal for " .. day .. "."
     if compact then
-      hint = archived and "r rename  x restore" or "r rename  x archive"
+      hint = archived and "r rename  x restore" or "b repo  r rename  x archive"
     end
     row("  ")
     span(ui.clip(notice or hint, width - 3), notice and "Key" or "Muted")
@@ -74,31 +93,46 @@ function M.open(scope, day, show, on_back, initial_archive)
       local active = item.dir == scope.dir
       local project = item.manual or item.root
       local detail = item.root and (active and "Active folder" or "Current folder")
+        or item.repo and scope.source and item.repo == scope.source.root and "Current repo"
+        or item.repo and vim.fs.basename(item.repo)
         or active and "Active"
         or ""
       if width < 56 then
-        detail = item.root and "Folder" or ""
+        detail = item.root and "Folder" or item.repo and "Repo" or ""
+      end
+      local bind = item.repo and "[Edit repo]" or "[Bind repo]"
+      if width < 68 then
+        bind = compact and "[b]" or item.repo and "[Repo]" or "[Bind]"
       end
       local rename = compact and "[r]" or "[Rename]"
       local action = compact and "[x]" or archived and "[Restore]" or "[Archive]"
-      local right = width - 2 - (project and (#rename + #action + 2) or 0)
-      if detail ~= "" and right < #detail + 16 then
+      local actions = #rename + #action + 2 + (archived and 0 or #bind + 2)
+      local right = width - 2 - (project and actions or 0)
+      local detail_width = api.nvim_strwidth(detail)
+      if detail ~= "" and right < detail_width + 16 then
         detail = ""
       end
-      local room = right - 6 - (detail ~= "" and #detail + 2 or 0)
+      local room = right - 6 - (detail ~= "" and detail_width + 2 or 0)
       row("  ")
       span(item.add and "+" or active and "●" or " ", "Key")
       span("  ")
       span(ui.clip(item.name, room), item.add and "Key" or active and "Title" or nil)
       if detail ~= "" then
-        align(right - #detail - 2)
+        align(right - detail_width - 2)
         span(detail, active and "Key" or "Muted")
       end
       if project then
         align(right)
+        if not archived then
+          span(bind, "Key", "bind")
+          span("  ")
+        end
         span(rename, "Muted", "rename")
         span("  ")
         span(action, archived and "Todo" or "Past", "archive")
+      elseif item.add and width >= 31 then
+        span("  ")
+        span("[Bind repo]", "Key", "bind")
       end
     end
     if archived and #items == 0 then
@@ -133,10 +167,10 @@ function M.open(scope, day, show, on_back, initial_archive)
       )
     else
       ui.footer(
-        "  ↑ ↓ move   / search   Enter open   r rename   x archive   A archived   + new   Esc back  ",
-        " Enter open  r rename  x archive  A archived  + new  Esc back ",
-        " Enter open  + new  A archived  Esc back ",
-        " + new  A archive  Esc "
+        "  ↑ ↓ move  / search  Enter open  b repo  r rename  x archive  A archived  + new  Esc back ",
+        " Enter open  b repo  r rename  x archive  A archived  + new  Esc back ",
+        " Enter open  b repo  + new  A archived  Esc back ",
+        " b repo  + new  A archive  Esc "
       )
     end
   end
@@ -144,7 +178,8 @@ function M.open(scope, day, show, on_back, initial_archive)
   local function reload(preferred)
     scope.refresh()
     local records, count = journals.list(scope.root, archived)
-    local folder = scope.folder
+    -- Bound projects already appear in the list of named journals.
+    local folder = scope.folder and not scope.folder.manual and scope.folder
     archived_count = count + (folder and folder.archived and 1 or 0)
     if archived then
       items = records
@@ -180,11 +215,49 @@ function M.open(scope, day, show, on_back, initial_archive)
   end
   local function manage(i, action)
     local item = items[i]
+    if action == "bind" and item and item.add then
+      scope.add(day, true)
+      return
+    end
     if not item or not (item.manual or item.root) then
       return
     end
     focus(i)
-    if action == "rename" then
+    if action == "bind" then
+      if archived then
+        return
+      end
+      local name
+      if item.root then
+        name = vim.trim(vim.fn.input("New project name: ", item.name))
+        if name == "" then
+          return
+        end
+      end
+      local path = M.repository(scope.source, item.repo)
+      if not path then
+        return
+      end
+      if item.repo and path == "-" then
+        path = nil
+      end
+      local updated, moved =
+        journals.bind(scope.root, item, path, { name = name, choose = choose_notes })
+      if not updated then
+        return
+      end
+      if item.root then
+        scope.choose(day, updated)
+        return
+      end
+      if moved then
+        notice = "Moved " .. moved .. (moved == 1 and " note to " or " notes to ") .. updated.dir
+      else
+        notice = updated.repo and "Notes in " .. updated.dir
+          or "Repository unbound. Using the original journal."
+      end
+      reload(updated.dir)
+    elseif action == "rename" then
       local name = vim.fn.input("Rename “" .. item.name .. "” to: ")
       if vim.trim(name) == "" then
         return
@@ -263,6 +336,9 @@ function M.open(scope, day, show, on_back, initial_archive)
   ui.bind("n", "r", function()
     manage(index(), "rename")
   end, "Rename project")
+  ui.bind("n", "b", function()
+    manage(index(), "bind")
+  end, "Bind or change project repository")
   ui.bind("n", "x", function()
     manage(index(), "archive")
   end, "Archive or restore project")
