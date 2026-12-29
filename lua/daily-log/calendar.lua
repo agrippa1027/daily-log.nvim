@@ -54,7 +54,7 @@ function M.open(scope, day, show, edit, origin)
       a.previous = a.index
     end
     a.index = rec and index or 0
-    api.nvim_win_set_cursor(0, rec and { rec.row, 2 } or a.cursor)
+    api.nvim_win_set_cursor(0, rec and { rec.row, rec.indent or 2 } or a.cursor)
     if not rec then
       vim.fn.winrestview({ topline = 1 })
     end

@@ -137,6 +137,65 @@ local function check_rows(command, wide)
   keys("q")
 end
 
+local function check_subnotes()
+  local path = journal .. "/2024-06-10.md"
+  local future = journal .. "/2024-06-11.md"
+  local lines = {
+    "## Plan",
+    "- Deployment",
+    "\tCheck backups",
+    "\tCheck permissions",
+    "- ",
+    "- 10:00 Review",
+    "  * First draft",
+    "    - Link examples",
+    "  + Final draft",
+    "  - [ ] Publish",
+    "## To-do",
+    "  Outside plan",
+  }
+  vim.fn.writefile(lines, path)
+  for _, columns in ipairs({ 100, 60 }) do
+    vim.fn.writefile({ "## Plan", "- Follow up", "  Ask for feedback", "-" }, future)
+    vim.o.columns = columns
+    vim.cmd("Agenda 2024-06-10")
+    keys("<Tab>")
+    assert(api.nvim_get_current_line():find("•   Deployment", 1, true))
+    for _, detail in ipairs({ "Check backups", "Check permissions" }) do
+      keys("j")
+      assert(vim.startswith(api.nvim_get_current_line(), "        ◦  " .. detail))
+    end
+    keys("<Space>x<CR>")
+    assert(vim.fn.line(".") == 4 and api.nvim_get_current_line() == lines[4])
+    keys("<C-g>")
+    assert(api.nvim_get_current_line():find("Check permissions"))
+    keys("j")
+    assert(api.nvim_get_current_line():find("10:00 Review"), "Empty bullet became a plan")
+    keys("j")
+    local column = vim.fn.col(".")
+    assert(api.nvim_get_current_line():find("◦  First draft", 1, true))
+    keys("j")
+    assert(vim.fn.col(".") > column and api.nvim_get_current_line():find("Link examples"))
+    keys("j")
+    assert(vim.fn.col(".") == column and api.nvim_get_current_line():find("Final draft"))
+    keys("j")
+    assert(api.nvim_get_current_line():find("[ ]   Publish", 1, true))
+    assert(vim.fn.search("Outside plan", "nw") == 0)
+    assert(vim.fn.search("Next 7 days  1", "nw") > 0)
+    jump("Follow up")
+    keys("j")
+    assert(api.nvim_get_current_line():match("^%s+◦  Ask for feedback"))
+    keys("<CR>")
+    assert(vim.endswith(api.nvim_buf_get_name(0), "/2024-06-11.md"))
+    assert(api.nvim_get_current_line() == "  Ask for feedback")
+    keys("A!<C-g>")
+    assert(api.nvim_get_current_line():find("Ask for feedback!"))
+    assert(vim.fn.readfile(future)[3] == "  Ask for feedback!")
+    assert(vim.deep_equal(vim.fn.readfile(path), lines))
+    keys("q")
+  end
+end
+
 local function check_layout()
   vim.cmd("LogProjectAdd 新しいプロジェクト 50% Weekly planning")
   local lines = vim.o.lines
@@ -188,6 +247,7 @@ local function run()
     check_rows("Agenda", columns == 100)
     check_rows("ProjectAgenda", columns == 100)
   end
+  check_subnotes()
   check_layout()
 end
 

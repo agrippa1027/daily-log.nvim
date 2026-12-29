@@ -245,15 +245,43 @@ function M.copy(note, lines)
   return path
 end
 
+-- Keep subnotes in source order. Each increase in indentation adds one level.
+local function add_plan(items, indents, number, line)
+  local text = vim.trim(line)
+  if text == "" or text:match("^[-+*]$") then
+    return
+  end
+  text = text:gsub("^[-+*]%s+", "")
+  local indent = #line:match("^%s*"):gsub("\t", "    ")
+  while #indents > 0 and indents[#indents] >= indent do
+    table.remove(indents)
+  end
+  if #indents == 0 then
+    table.insert(items, { kind = "plan", text = text, line = number, subnotes = {} })
+  else
+    table.insert(items[#items].subnotes, {
+      kind = "subnote",
+      text = text,
+      line = number,
+      depth = #indents,
+    })
+  end
+  table.insert(indents, indent)
+end
+
 local function extract(data)
   local items, logs, archived = {}, {}, {}
   local section, stamp
+  local indents = {}
   scan(decode(data), function(number, line, level, heading)
     if level then
-      section, stamp = heading, nil
+      section, stamp, indents = heading, nil, {}
       return
     end
     local mark, text = line:match("^%s*[-+*]%s+%[([ xX])%]%s+(.+)")
+    if mark and #indents > 0 then
+      indents = {}
+    end
     -- Archived tasks remain in place, including the original checkbox.
     -- Exclude them from plan rows and timestamp previews as well.
     if mark and vim.endswith(line, archive_tag) then
@@ -279,11 +307,8 @@ local function extract(data)
         items,
         { kind = mark == " " and "task" or "done", text = vim.trim(text), line = number }
       )
-    elseif section == "Plan" and line:find("%S") and not mark then
-      table.insert(
-        items,
-        { kind = "plan", text = vim.trim(line):gsub("^[-+*]%s+", ""), line = number }
-      )
+    elseif section == "Plan" and not mark then
+      add_plan(items, indents, number, line)
     end
   end)
   return items, logs, archived

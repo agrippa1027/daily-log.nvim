@@ -76,6 +76,15 @@ local function run()
   assert(saved[10] == empty .. "Delta" and saved[11] == "")
   keys("q")
 
+  -- Both a plain continuation and an indented starter bullet belong to the plan.
+  keys(":LogPlan<CR>Design review<CR><Tab>Collect feedback<C-g>")
+  keys("p<C-t>Send summary<C-g>")
+  keys("<Tab>j<CR>")
+  assert(api.nvim_get_current_line() == "\tCollect feedback")
+  keys("<C-g>j<CR>")
+  assert(api.nvim_get_current_line() == "\t- Send summary")
+  keys("q")
+
   keys(":Log<CR>My draft<Esc>")
   vim.fn.writefile({ "External edit" }, path)
   local ok, err = pcall(vim.cmd, "wq")

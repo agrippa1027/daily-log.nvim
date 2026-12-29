@@ -71,6 +71,22 @@ New entries show a prompt until you start typing. Prompts and save indicators st
 
 ![A daily Markdown note in Hubbamax with the active task highlighted](media/daily-note.png)
 
+## Add subnotes to a plan
+
+Press **p** in the agenda, type a plan, then press **Enter** and **Tab** to write a subnote. To add a subnote to the last plan, press **p** then **Ctrl-T** to indent the new bullet.
+
+Under `## Plan`, you can indent plain text or Markdown bullets with tabs or spaces. Indent again to nest another level. In insert mode, **Ctrl-D** moves back one level.
+
+```markdown
+- Review the deployment
+  Who is on call?
+  - Check the rollback steps
+    - Confirm the backup location
+- 10:00 Team meeting
+```
+
+Press **Ctrl-G** to see the plan and its indented subnotes in the agenda. Use **j/k** to select a subnote and **Enter** to edit its source line. Only the parent counts toward **Next 7 days**. Empty bullets stay out of the agenda.
+
 ## Archive a task
 
 Click **[Archive]** on an open or completed task, or select it with **Tab** and **j/k** and press **x**. The task disappears from the agenda, progress counts and calendar dots. On narrow screens the button reads **[×]**.

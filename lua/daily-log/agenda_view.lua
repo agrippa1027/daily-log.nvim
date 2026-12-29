@@ -100,13 +100,13 @@ local function agenda(a, width)
     end
   end
   local function entry(rec)
-    local row = line(rows)
+    local row = line(rows, rec.indent)
     row.entry = rec
     local item = rec.item
     local text = item.text:gsub("\t", "  ")
     if a.archive then
       span(row, rec.day .. "  ", "Muted")
-    elseif rec.day ~= a.day then
+    elseif rec.day ~= a.day and item.kind ~= "subnote" then
       span(
         row,
         os.date("%d %b", dates.time(rec.day)) .. "  ",
@@ -115,6 +115,8 @@ local function agenda(a, width)
     end
     if item.kind == "log" then
       span(row, item.time .. "  ", "Log")
+    elseif item.kind == "subnote" then
+      span(row, "◦  ", "Muted")
     elseif item.kind == "plan" then
       local time, rest = text:match("^(%d%d?:%d%d)%s+(.+)$")
       span(row, time and (time .. " ") or "  •   ", "Plan")
@@ -132,16 +134,20 @@ local function agenda(a, width)
       end
     end
     local limit = width - 1 - (button and api.nvim_strwidth(button) + 2 or 0)
-    span(
-      row,
-      ui.clip(text, limit - api.nvim_strwidth(row.text)),
-      item.kind == "done" and "Done" or nil
-    )
+    local column = api.nvim_strwidth(row.text)
+    span(row, ui.clip(text, limit - column), item.kind == "done" and "Done" or nil)
     if button then
       align(row, limit + 1)
       rec.button = #row.text + 1
       span(row, button, a.archive and "Key" or "Muted")
       rec.button_end = #row.text
+    end
+    if item.subnotes then
+      -- Align each bullet with its parent's text, leaving room in narrow windows.
+      for _, note in ipairs(item.subnotes) do
+        local indent = math.min(column + 3 * (note.depth - 1), math.max(2, width - 9))
+        entry({ day = rec.day, item = note, indent = indent })
+      end
     end
   end
   local function section(heading, group, list)
@@ -524,7 +530,10 @@ function M.draw(a)
   vim.bo.modified = false
   a.index = math.min(a.index, #a.entries)
   local rec = a.entries[a.index]
-  api.nvim_win_set_cursor(0, a.help and { 1, 0 } or rec and { rec.row, 2 } or a.cursor)
+  api.nvim_win_set_cursor(
+    0,
+    a.help and { 1, 0 } or rec and { rec.row, rec.indent or 2 } or a.cursor
+  )
   vim.fn.winrestview({ topline = not rec and 1 or nil, leftcol = 0 })
   M.focus(a)
 end
