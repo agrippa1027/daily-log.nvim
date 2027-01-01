@@ -1,8 +1,7 @@
--- nvim --headless --noplugin -u NONE -i NONE -n -l tests/changes.lua
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local test = dofile("tests/support/nvim.lua")
 local api, uv = vim.api, vim.uv
 local notes = require("daily-log.notes")
-local temp = vim.fn.tempname() .. " Changes"
+local temp = test.dir
 local dir = temp .. "/Journal"
 local from, to = "2026-03-04", "2026-03-05"
 local a, b = dir .. "/" .. from .. ".md", dir .. "/" .. to .. ".md"
@@ -32,12 +31,15 @@ end
 local function round_trips()
   vim.fn.mkdir(dir, "p")
   put(a, original)
-  local undo, row = move()
+  local days = notes.agenda(dir)
+  local undo, row = move(days)
+  assert(vim.deep_equal(days, notes.agenda(dir)))
   assert(get(a) == bom .. "# A\r\n- [ ] Neighbor\n\nKeep this.")
   local day = notes.agenda(dir)[to]
   assert(day.items[1].line == row and day.items[1].kind == "done")
   assert(vim.fn.readfile(b)[row] == task)
-  assert(notes.undo(undo))
+  assert(notes.undo(undo, days))
+  assert(vim.deep_equal(days, notes.agenda(dir)))
   assert(not uv.fs_stat(b) and get(a) == original)
   assert(not pcall(notes.undo, undo))
 
@@ -65,9 +67,11 @@ local function round_trips()
     assert(get(a) == original and get(b) == data)
   end
   for _, action in ipairs({ notes.toggle, notes.archive }) do
-    undo = action(notes.agenda(dir)[from], 2)
-    assert(get(a) ~= original)
-    notes.undo(undo)
+    days = notes.agenda(dir)
+    undo = action(days[from], 2)
+    assert(get(a) ~= original and vim.deep_equal(days, notes.agenda(dir)))
+    notes.undo(undo, days)
+    assert(vim.deep_equal(days, notes.agenda(dir)))
     assert(get(a) == original)
     undo = action(notes.agenda(dir)[from], 2)
     put(a, "Changed elsewhere")
@@ -103,27 +107,27 @@ local function conflicts()
   end
 
   -- Force the second atomic replacement to fail. The destination rolls back.
-  uv.fs_rename = function(src, dst)
+  test.stub(uv, "fs_rename", function(src, dst)
     if dst == uv.fs_realpath(a) then
       return nil, "Simulated write failure"
     end
     return renamed(src, dst)
-  end
+  end)
   local ok, err = pcall(move)
-  uv.fs_rename = renamed
+  test.stub(uv, "fs_rename")
   assert(not ok and err:find("Simulated write failure"))
   assert(get(a) == original and get(b) == destination)
 
   -- If a concurrent edit removes the task midway, keep the new copy intact.
-  uv.fs_rename = function(src, dst)
+  test.stub(uv, "fs_rename", function(src, dst)
     local result = assert(renamed(src, dst))
     if dst == uv.fs_realpath(b) then
       put(a, "Concurrent edit")
     end
     return result
-  end
+  end)
   ok, err = pcall(move)
-  uv.fs_rename = renamed
+  test.stub(uv, "fs_rename")
   assert(not ok and err:find("Check both days"))
   assert(get(a) == "Concurrent edit" and get(b):find(task, 1, true))
   put(a, original)
@@ -160,6 +164,8 @@ local function guards()
     "# Title\n- [ ] Parent\n  - Child",
     "# Title\n- [ ] Parent\n\n    Follow up",
     "# Title\n- [ ] Task\nMore text",
+    "# Title\n- [ ] Task\n**urgent**",
+    "# Title\n- [ ] Task\n#123 needs review",
     "# Title\n- [ ] Archived <!-- daily-log:archived -->",
   }) do
     put(a, lines)
@@ -176,6 +182,11 @@ local function guards()
   end)
   assert(vim.deep_equal(seen, { [7] = "Visible" }))
 
+  assert(uv.fs_symlink(dir, b, { dir = true }))
+  local linked = notes.agenda(dir)
+  assert(linked[from] and not linked[to])
+  assert(uv.fs_unlink(b))
+
   local repo = uv.fs_realpath(temp) .. "/repo"
   local journal = repo .. "/.daily-log"
   vim.fn.mkdir(journal, "p")
@@ -186,12 +197,8 @@ local function guards()
   assert(not pcall(notes.undo, undo) and not uv.fs_stat(repo))
 end
 
-local ok, err = xpcall(function()
+test.run("Agenda change", function()
   round_trips()
   conflicts()
   guards()
-end, debug.traceback)
-uv.fs_rename = renamed
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Agenda change checks passed")
+end)

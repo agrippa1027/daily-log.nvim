@@ -1,17 +1,9 @@
--- Run with nvim --headless --noplugin -u NONE -i NONE -n -l tests/picker.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local temp = vim.fn.tempname() .. " Daily Log"
-local input, mouse = vim.fn.input, vim.fn.getmousepos
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local temp, press = test.dir, test.press
 vim.cmd.runtime("plugin/daily-log.lua")
 local log = require("daily-log")
 local journals = require("daily-log.journals")
-
-local function press(key)
-  local callback = vim.fn.maparg(key, "n", false, true).callback
-  assert(callback, "Missing picker action " .. key)
-  return callback()
-end
 
 local function focus(name)
   local row = vim.fn.search(name, "nw")
@@ -23,11 +15,7 @@ local function click(name, action)
   local row = vim.fn.search(name, "nw")
   assert(row > 0, "Missing row " .. name)
   local col = assert(vim.fn.getline(row):find(action, 1, true), "Missing button " .. action)
-  vim.fn.getmousepos = function()
-    return { winid = api.nvim_get_current_win(), line = row, column = col + 1 }
-  end
-  press("<LeftMouse>")
-  vim.fn.getmousepos = mouse
+  test.click(row, col + 1)
 end
 
 local function check(standalone)
@@ -53,10 +41,10 @@ local function check(standalone)
     end
   end
   local answer, prompts = "", 0
-  vim.fn.input = function()
+  test.stub(vim.fn, "input", function()
     prompts = prompts + 1
     return answer
-  end
+  end)
 
   assert(log.agenda(day))
   press("P")
@@ -114,7 +102,7 @@ local function check(standalone)
     press("<Esc>")
     assert(vim.bo.filetype == "dailylogagenda" and vim.b.daily_log_dir == dir)
     check_selection()
-    assert(press("s") ~= false)
+    press("s")
     assert(vim.b.daily_log_dir ~= project.dir and record(project.id, true))
     press("q")
   end
@@ -179,7 +167,7 @@ local function cross_session()
   press("q")
 end
 
-local function run()
+test.run("Project picker", function()
   vim.o.columns = 112
   cross_session()
   vim.fn.mkdir(temp .. "/repo/.git", "p")
@@ -189,10 +177,4 @@ local function run()
   vim.o.cmdheight = 0
   vim.o.laststatus = 2
   check(true)
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.input, vim.fn.getmousepos = input, mouse
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Project picker checks passed")
+end)

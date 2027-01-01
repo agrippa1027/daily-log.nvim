@@ -1,28 +1,18 @@
--- Run from the repository root with nvim --headless -u NONE -i NONE -n -l tests/run.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local dir = vim.fn.tempname() .. " Daily Log"
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local dir, press, keys = test.dir, test.press, test.keys
 vim.cmd.runtime("plugin/daily-log.lua")
 local log = require("daily-log")
+log.setup({ dir = dir })
+assert(not package.loaded["daily-log.session"], "Setup loaded the session before the first command")
 local dates = require("daily-log.dates")
 local notes = require("daily-log.notes")
-log.setup({ dir = dir })
 local function eq(actual, expected)
   assert(
     vim.deep_equal(actual, expected),
     vim.inspect(actual) .. " expected " .. vim.inspect(expected)
   )
 end
-local function press(key)
-  local mapping = vim.fn.maparg(key, "n", false, true)
-  assert(mapping.callback, "Missing mapping " .. key)
-  assert(mapping.callback() ~= false, "Mapping failed " .. key)
-end
-
-local function keys(input)
-  api.nvim_feedkeys(api.nvim_replace_termcodes(input, true, false, true), "mx", false)
-end
-
 local function project_checks()
   local resolve = require("daily-log.projects").resolve
   local journal = dir .. "/Journal"
@@ -206,14 +196,28 @@ local function history_checks()
   api.nvim_win_close(0, true)
 end
 
-local function run()
+test.run("Daily Log", function()
   local source = api.nvim_get_current_win()
   local original = api.nvim_get_current_buf()
   local statusline = vim.o.statusline
   api.nvim_set_current_line("Unfinished work")
   local today = dates.resolve("today")
   local file = vim.fs.joinpath(dir, today .. ".md")
+  eq(vim.fn.getcompletion("Agenda Th", "cmdline"), { "thursday" })
+  eq(dates.from_filename("2000-02-29.md"), "2000-02-29")
+  for _, name in ipairs({
+    "1900-02-29.md",
+    "2026-04-31.md",
+    "2026-13-01.md",
+    "2026-01-00.md",
+    "2026-01-01-draft.md",
+  }) do
+    eq(dates.from_filename(name), nil)
+  end
   eq(dates.month("2024-01-31", 1), "2024-02-29")
+  eq(dates.month("2024-01-31", -1), "2023-12-31")
+  eq(dates.shift("2024-03-01", -1), "2024-02-29")
+  eq(dates.shift("2025-01-01", -366), "2024-01-01")
   eq(dates.shift("2024-12-31", 1), "2025-01-01")
   assert(not pcall(dates.resolve, "2026-02-30"))
   eq(dates.resolve("tomorrow"), dates.shift(today, 1))
@@ -277,7 +281,7 @@ local function run()
   local lines = vim.deepcopy(draft.lines)
   lines[draft.line] = "New entry"
   notes.save(draft, lines)
-  local raw = draft.revision
+  local raw = assert(draft.revision)
   assert(raw:find("\239\187\191# Old", 1, true) and raw:find("Unicode ✓\r\n", 1, true))
   eq(#notes.agenda(dir)[day].items, 0)
   local stale = notes.draft(dir, "todo", day)
@@ -296,10 +300,4 @@ local function run()
   eq(vim.fn.maparg("<Space>", "n"), "")
   project_checks()
   history_checks()
-end
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(dir, "rf")
-if not ok then
-  error(err)
-end
-print("Daily Log checks passed")
+end)

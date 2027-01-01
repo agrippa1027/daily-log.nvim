@@ -17,12 +17,10 @@ end
 
 local function id_for(name, attempt)
   local key = vim.fn.tolower(name)
-  local slug = vim.fn.strcharpart(key, 0, 48):gsub("[^%w._\128-\255-]+", "-")
-  slug = slug:gsub("^[.-]+", ""):gsub("[.-]+$", "")
   -- A renamed journal still owns its original directory, even if the old
   -- name is used again. Only the first candidate uses the legacy name hash.
   local seed = attempt == 1 and key or key .. "\n" .. attempt
-  return "manual-" .. (slug == "" and "project" or slug) .. "-" .. vim.fn.sha256(seed):sub(1, 16)
+  return "manual-" .. projects.slug(key) .. "-" .. vim.fn.sha256(seed):sub(1, 16)
 end
 
 local function read(path)
@@ -201,7 +199,9 @@ function M.add(dir, name, repo_path)
     uv.fs_rmdir(path)
     error(err, 0)
   end
-  return M.get(dir, id)
+  local project = M.get(dir, id)
+  assert(project, "Could not verify the new project.")
+  return project
 end
 
 function M.bind(dir, record, path, options)

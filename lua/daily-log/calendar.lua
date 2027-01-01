@@ -5,14 +5,30 @@ local notes = require("daily-log.notes")
 local view = require("daily-log.agenda_view")
 local M = {}
 
-function M.open(scope, day, show, edit, origin)
-  local days = notes.agenda(scope.dir, scope.repo)
-  local a = { day = day, index = 0, days = days, dates = vim.tbl_keys(days), scope = scope }
-  a.page = "day"
-  table.sort(a.dates)
+local function sorted_dates(days)
+  local result = vim.tbl_keys(days)
+  table.sort(result)
+  return result
+end
+
+function M.open(scope, day, show, edit, origin, last_change)
+  local a = { day = day, index = 0, page = "day", scope = scope, undo = last_change }
+  local function load()
+    a.days = notes.agenda(scope.dir, scope.repo)
+    a.dates = sorted_dates(a.days)
+  end
+  load()
   local buf = show(scope, { "" }, false, "Agenda")
   vim.bo.filetype = "dailylogagenda"
-  vim.bo.undolevels = -1
+  -- Compiled mapping callbacks can outlive the buffer. Release the journal.
+  api.nvim_create_autocmd("BufWipeout", {
+    buffer = buf,
+    callback = function()
+      for key in pairs(a) do
+        a[key] = nil
+      end
+    end,
+  })
   ui.on_resize(function()
     view.draw(a)
   end)
@@ -120,7 +136,9 @@ function M.open(scope, day, show, edit, origin)
     end
     focus(strict and (nearest or 0) or same_line or nearest or 0)
   end
-  local function choose(date)
+  local function choose(date, moving)
+    assert(dates.time(date), "Choose a date within the supported range.")
+    a.moving = moving or a.moving
     a.day, a.index, a.previous = date, 0, nil
     if not a.moving then
       a.page, a.query, a.back = "day", nil, nil
@@ -140,16 +158,6 @@ function M.open(scope, day, show, edit, origin)
     a.page, a.query, a.index, a.previous = name, query, 1, nil
     view.draw(a)
   end
-  local function reload(pos, strict)
-    a.days = notes.agenda(scope.dir, scope.repo)
-    a.dates = vim.tbl_keys(a.days)
-    table.sort(a.dates)
-    if pos then
-      restore(pos, strict)
-    else
-      view.draw(a)
-    end
-  end
   local function move(step)
     if a.index > 0 and math.abs(step) == 7 then
       focus(math.max(1, math.min(#a.entries, a.index + step / 7)))
@@ -160,9 +168,8 @@ function M.open(scope, day, show, edit, origin)
   local function reschedule()
     local rec = a.entries[a.index]
     if rec and rec.checkbox then
-      a.moving = location()
       local today = dates.resolve()
-      choose(rec.day < today and today or dates.shift(rec.day, 1))
+      choose(rec.day < today and today or dates.shift(rec.day, 1), location())
     end
   end
   local function enter()
@@ -170,7 +177,8 @@ function M.open(scope, day, show, edit, origin)
       local pos = a.moving
       local token, line = notes.move(scope.dir, scope.repo, a.days, pos.source, pos.line, a.day)
       a.undo = { token = token, pos = pos, message = "Moved to " .. a.day }
-      reload({ page = "day", agenda = a.day, source = a.day, line = line, kind = pos.kind })
+      a.dates = sorted_dates(a.days)
+      restore({ page = "day", agenda = a.day, source = a.day, line = line, kind = pos.kind })
     elseif a.index > 0 then
       local entry = location()
       edit(scope, "read", entry.source, entry)
@@ -184,7 +192,7 @@ function M.open(scope, day, show, edit, origin)
       local pos = location()
       local token = action(a.days[rec.day], rec.item.line)
       a.undo = { token = token, pos = pos, message = message }
-      reload()
+      view.draw(a)
     end
   end
   local function toggle()
@@ -198,10 +206,13 @@ function M.open(scope, day, show, edit, origin)
   end
   local function undo()
     if a.undo then
-      local pos = a.undo.pos
-      notes.undo(a.undo.token)
+      local pos, token = a.undo.pos, a.undo.token
+      notes.undo(token, a.days)
+      if #token == 2 then
+        a.dates = sorted_dates(a.days)
+      end
       a.undo = nil
-      reload(pos)
+      restore(pos)
     end
   end
   local function help()
@@ -269,16 +280,18 @@ function M.open(scope, day, show, edit, origin)
     elseif scope.dir ~= dir or scope.label ~= label then
       M.open(scope, a.day, show, edit, scope.dir == dir and location() or nil)
     else
-      reload(location(), true)
+      local pos = location()
+      load()
+      restore(pos, true)
     end
   end)
   map("s", "Switch journal", function()
     scope.switch(a.day)
   end)
   map("P", "Choose project", function()
-    local origin = location()
-    scope.pick(a.day, function()
-      M.open(scope, a.day, show, edit, origin)
+    local pos, change = location(), a.undo
+    scope.pick(pos.agenda, function()
+      M.open(scope, pos.agenda, show, edit, pos, change)
     end)
   end)
   map("<C-p>", "Choose project", actions.P)

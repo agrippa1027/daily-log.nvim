@@ -27,7 +27,9 @@ local function decode(data)
   if data:find("\0", 1, true) then
     error("Cannot edit a binary note.", 0)
   end
-  local text = data:gsub("^" .. bom, ""):gsub("\r\n", "\n"):gsub("\n$", "")
+  local text = data:find("\r", 1, true) and data:gsub("\r\n", "\n") or data
+  local start = vim.startswith(text, bom) and #bom + 1 or 1
+  text = text:sub(start, text:sub(-1) == "\n" and -2 or -1)
   return vim.split(text, "\n", { plain = true })
 end
 
@@ -36,7 +38,7 @@ local function line_ending(original)
 end
 
 local function encode(lines, original)
-  local prefix = original and original:sub(1, 3) == bom and bom or ""
+  local prefix = original and vim.startswith(original, bom) and bom or ""
   local newline = line_ending(original)
   return prefix .. table.concat(lines, newline) .. newline
 end
@@ -207,27 +209,27 @@ local function insert(lines, at, block)
   end
 end
 
+local function next_content(lines, row)
+  while lines[row] and not lines[row]:find("%S") do
+    row = row + 1
+  end
+  return row
+end
+
 local function ensure_sections(lines)
-  local ranges = sections(lines)
-  local at = body_start(lines)
-  while lines[at] and not lines[at]:find("%S") do
-    at = at + 1
-  end
-  if lines[at] and lines[at]:match("^# ") then
-    at = at + 1
-  end
-  while lines[at] and not lines[at]:find("%S") do
-    at = at + 1
-  end
+  local ranges, unclosed = sections(lines)
   if not ranges.Plan then
+    local at = next_content(lines, body_start(lines))
+    if lines[at] and lines[at]:match("^# ") then
+      at = next_content(lines, at + 1)
+    end
     insert(lines, at, { "## Plan", "" })
-    ranges = sections(lines)
+    ranges, unclosed = sections(lines)
   end
   if not ranges["To-do"] then
     insert(lines, ranges.Plan.stop, { "## To-do", "" })
+    ranges, unclosed = sections(lines)
   end
-  local unclosed
-  ranges, unclosed = sections(lines)
   if not ranges.Log then
     local pos = unclosed or #lines + 1
     local block = { "## Log", "" }
@@ -235,8 +237,9 @@ local function ensure_sections(lines)
       table.insert(block, 1, "")
     end
     insert(lines, pos, block)
+    return sections(lines)
   end
-  return sections(lines)
+  return ranges
 end
 
 local function end_of(lines, range)
@@ -245,6 +248,10 @@ local function end_of(lines, range)
     pos = pos - 1
   end
   return pos
+end
+
+local function new_day(day)
+  return { dates.title(day), "", "## Plan", "", "## To-do", "", "## Log", "" }
 end
 
 function M.draft(directory, mode, day, entry, repo)
@@ -262,10 +269,10 @@ function M.draft(directory, mode, day, entry, repo)
   if entry then
     row = entry.line
   else
-    if not table.concat(lines):find("%S") then
-      lines = { dates.title(day), "" }
+    if next_content(lines, 1) > #lines then
+      lines = new_day(day)
     end
-    local ranges = mode == "latest" and data and sections(lines) or ensure_sections(lines)
+    local ranges = mode == "latest" and sections(lines) or ensure_sections(lines)
     if mode == "latest" then
       row = end_of(lines, ranges.Log or { start = 0, stop = #lines + 1 }) - 1
     elseif mode == "capture" then
@@ -291,8 +298,8 @@ function M.draft(directory, mode, day, entry, repo)
   }
 end
 
-function M.save(note, lines, action)
-  note.revision = write(note, encode(lines, note.revision), action)
+function M.save(note, lines)
+  note.revision = write(note, encode(lines, note.revision))
   note.lines = lines
 end
 
@@ -313,9 +320,11 @@ local function add_plan(items, indents, number, line)
     table.remove(indents)
   end
   if #indents == 0 then
-    table.insert(items, { kind = "plan", text = text, line = number, subnotes = {} })
+    table.insert(items, { kind = "plan", text = text, line = number })
   else
-    table.insert(items[#items].subnotes, {
+    local plan = items[#items]
+    plan.subnotes = plan.subnotes or {}
+    table.insert(plan.subnotes, {
       kind = "subnote",
       text = text,
       line = number,
@@ -325,18 +334,17 @@ local function add_plan(items, indents, number, line)
   table.insert(indents, indent)
 end
 
-local function extract(data)
+local function parse(note, data)
   local items, logs, archived = {}, {}, {}
-  local section, stamp
-  local indents = {}
+  local section, stamp, indents
   scan(decode(data), function(number, line, level, heading)
     if level then
-      section, stamp, indents = heading, nil, {}
+      section, stamp, indents = heading, nil, nil
       return
     end
     local mark, text = line:match("^%s*[-+*]%s+%[([ xX])%]%s+(.+)")
-    if mark and #indents > 0 then
-      indents = {}
+    if mark then
+      indents = nil
     end
     -- Archived tasks remain in place, including the original checkbox.
     -- Exclude them from plan rows and timestamp previews as well.
@@ -364,10 +372,13 @@ local function extract(data)
         { kind = mark == " " and "task" or "done", text = vim.trim(text), line = number }
       )
     elseif section == "Plan" and not mark then
+      indents = indents or {}
       add_plan(items, indents, number, line)
     end
   end)
-  return items, logs, archived
+  note.revision = data
+  note.items, note.logs, note.archived = items, logs, archived
+  return note
 end
 
 function M.agenda(directory, repo)
@@ -380,21 +391,13 @@ function M.agenda(directory, repo)
   end
   local parent = uv.fs_realpath(directory)
   for name, kind in vim.fs.dir(directory) do
-    local day = name:match("^(%d%d%d%d%-%d%d%-%d%d)%.md$")
-    if (kind == "file" or (not repo and kind == "link")) and day and dates.time(day) then
+    local day = dates.from_filename(name)
+    if day and (kind == "file" or (not repo and kind == "link")) then
       local path = vim.fs.joinpath(directory, name)
-      local data = read(path)
+      local regular = kind == "file" or (uv.fs_stat(path) or {}).type == "file"
+      local data = regular and read(path)
       if data then
-        local items, logs, archived = extract(data)
-        days[day] = {
-          path = path,
-          parent = parent,
-          repo = repo,
-          revision = data,
-          items = items,
-          logs = logs,
-          archived = archived,
-        }
+        days[day] = parse({ path = path, parent = parent, repo = repo }, data)
       end
     end
   end
@@ -449,8 +452,14 @@ local function apply(first, second)
   return { inverse(second), undo }
 end
 
-function M.undo(token)
+function M.undo(token, days)
   apply(unpack(token))
+  if days then
+    for _, edit in ipairs(token) do
+      local day = dates.from_filename(vim.fs.basename(edit.path))
+      days[day] = edit.data and parse(days[day] or change(edit), edit.data)
+    end
+  end
   return true
 end
 
@@ -482,15 +491,18 @@ end
 local function replace(note, index, value)
   local data = splice(note.revision, index, value)
   local undo = apply(change(note, data))
-  note.revision, note.lines = data, decode(data)
+  parse(note, data)
   return undo
 end
 
-function M.toggle(note, index)
-  local line = decode(note.revision)[index]
-  local value, n = line:gsub("^(%s*[-+*]%s+%[)([ xX])(%])", function(before, mark, after)
-    return before .. (mark == " " and "x" or " ") .. after
+function M.toggle_line(line)
+  return line:gsub("^(%s*[-+*]%s+%[)([ xX])%]", function(before, mark)
+    return before .. (mark == " " and "x]" or " ]")
   end)
+end
+
+function M.toggle(note, index)
+  local value, n = M.toggle_line(decode(note.revision)[index] or "")
   assert(n == 1, "The selected row is not a task.")
   return replace(note, index, value)
 end
@@ -506,8 +518,8 @@ end
 local function task_destination(data, day, task)
   local lines = decode(data)
   if #lines == 0 then
-    lines = { dates.title(day), "" }
-    local row = end_of(lines, ensure_sections(lines)["To-do"])
+    lines = new_day(day)
+    local row = end_of(lines, sections(lines)["To-do"])
     table.insert(lines, row, task)
     return encode(lines, data), row
   end
@@ -557,20 +569,23 @@ function M.move(directory, repo, days, source_day, index, target_day)
   if not task or vim.endswith(task, archive_tag) then
     error("Select an unarchived task.", 0)
   end
-  local next_row = index + 1
-  while lines[next_row] and not lines[next_row]:find("%S") do
-    next_row = next_row + 1
-  end
+  local next_row = next_content(lines, index + 1)
   local following = lines[next_row] or ""
-  if
-    task:match("^%s")
-    or following:match("^%s")
-    or (next_row == index + 1 and following ~= "" and not following:match("^[-+*#>~`]"))
-  then
+  local continuation = next_row == index + 1
+    and following ~= ""
+    and not following:match("^[-+*]%s")
+    and not following:match("^#+%s")
+    and not following:match("^>")
+    and not following:match("^~~~")
+    and not following:match("^```")
+  if task:match("^%s") or following:match("^%s") or continuation then
     error("Move a single top-level task without subnotes.", 0)
   end
   local data, row = task_destination(target.revision, target_day, task)
-  local undo = apply(change(target, data), change(source, splice(source.revision, index)))
+  local remaining = splice(source.revision, index)
+  local undo = apply(change(target, data), change(source, remaining))
+  parse(source, remaining)
+  days[target_day] = parse(target, data)
   return undo, row
 end
 

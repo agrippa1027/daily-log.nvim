@@ -88,13 +88,19 @@ function M.clip(text, width)
   if vim.fn.strdisplaywidth(text) <= width then
     return text
   end
-  local n = width - 1
-  local part
-  repeat
-    part = vim.fn.strcharpart(text, 0, n, true) .. "…"
-    n = n - 1
-  until n < 0 or vim.fn.strdisplaywidth(part) <= width
-  return part
+  -- Try the common single-cell case first, then bisect for wider text.
+  local low, high = 0, width - 1
+  local n, best = high, ""
+  while low <= high do
+    local part = vim.fn.strcharpart(text, 0, n, true) .. "…"
+    if vim.fn.strdisplaywidth(part) <= width then
+      best, low = part, n + 1
+    else
+      high = n - 1
+    end
+    n = math.floor((low + high) / 2)
+  end
+  return best
 end
 
 local function title(label, caption, width)
@@ -153,12 +159,19 @@ end
 function M.on_resize(callback)
   local win = api.nvim_get_current_win()
   local buf = api.nvim_get_current_buf()
-  api.nvim_create_autocmd("VimResized", {
-    buffer = buf,
+  -- VimResized runs in the focused buffer, even if our float is elsewhere.
+  local resize = api.nvim_create_autocmd("VimResized", {
     callback = function()
       if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
         api.nvim_win_call(win, callback)
       end
+    end,
+  })
+  api.nvim_create_autocmd("BufWinLeave", {
+    buffer = buf,
+    once = true,
+    callback = function()
+      api.nvim_del_autocmd(resize)
     end,
   })
 end
@@ -168,23 +181,22 @@ function M.footer(...)
   local panel = vim.b.daily_log_panel_width
   local width = api.nvim_win_get_width(win) - (panel and panel + 1 or 0)
   local message
-  for _, variant in ipairs({ ... }) do
-    message = variant
-    if vim.fn.strdisplaywidth(message) <= width then
+  for i = 1, select("#", ...) do
+    local variant = select(i, ...)
+    if vim.fn.strdisplaywidth(variant) <= width then
+      message = variant
       break
     end
   end
-  message = M.clip(message, width)
+  message = message or M.clip(select(-1, ...), width)
   if api.nvim_win_get_config(win).relative == "" then
     local tail = panel and "%=%#DailyLogBorder#│%#DailyLogPanel#" .. string.rep(" ", panel) or ""
+    -- Two spaces delimit actions. Keep key names legible at a glance.
     local status = message:gsub("%%", "%%%%")
-    if vim.b.daily_log then
-      -- Two spaces delimit actions. Keep key names legible at a glance.
-      status = status:gsub("(  +)(%S+)", "%1%%#DailyLogStatusKey#%2%%#DailyLogStatus#")
-      status = status
-        :gsub("←%%#DailyLogStatus# →", "← →%%#DailyLogStatus#")
-        :gsub("↑%%#DailyLogStatus# ↓", "↑ ↓%%#DailyLogStatus#")
-    end
+    status = status
+      :gsub("(  +)(%S+)", "%1%%#DailyLogStatusKey#%2%%#DailyLogStatus#")
+      :gsub("←%%#DailyLogStatus# →", "← →%%#DailyLogStatus#")
+      :gsub("↑%%#DailyLogStatus# ↓", "↑ ↓%%#DailyLogStatus#")
     vim.wo[win].statusline = status .. tail
   else
     api.nvim_win_set_config(

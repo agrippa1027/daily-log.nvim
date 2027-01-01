@@ -1,11 +1,10 @@
--- Run from the repository root with nvim --headless -u NONE -i NONE -n -l tests/markdown.lua
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local test = dofile("tests/support/nvim.lua")
 local notes = require("daily-log.notes")
-local dir = vim.fn.tempname()
+local dir = test.dir
 local day = "2026-03-04"
 local path = dir .. "/" .. day .. ".md"
 
-local function run()
+test.run("Markdown", function()
   vim.fn.mkdir(dir, "p")
   for _, closing in ipairs({ "---", "..." }) do
     local header = "\239\187\191---\r\n## To-do\r\nsummary: |\r\n  - [ ] Ignore\r\n"
@@ -35,7 +34,7 @@ local function run()
     local ok, err = pcall(notes.toggle, agenda, agenda.items[1].line)
     assert(not ok and err == "Day changed. Refresh the agenda with r.", err)
     ok, err = pcall(notes.save, draft, draft.lines)
-    assert(not ok and err:find(":SaveCopy", 1, true), err)
+    assert(not ok and tostring(err):find(":SaveCopy", 1, true), err)
   end
   vim.fn.writefile({ "External changes" }, path)
   check_conflicts()
@@ -43,9 +42,4 @@ local function run()
   assert(vim.uv.fs_rename(path, path .. ".bak"))
   check_conflicts()
   assert(not vim.uv.fs_stat(path))
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(dir, "rf")
-assert(ok, err)
-print("Markdown checks passed")
+end)

@@ -56,7 +56,8 @@ end
 
 -- Only decorate the scratch buffer. Markdown, undo history and cursor positions
 -- stay independent of the labels and the empty capture prompt.
-function M.setup(note, mode, scope, standalone)
+function M.setup(note, mode, scope)
+  local standalone = scope.standalone
   local b = note.buf
   if standalone then
     -- The agenda parser counts each tab as four spaces when nesting subnotes.
@@ -73,30 +74,32 @@ function M.setup(note, mode, scope, standalone)
   end
   local prompt = prompts[mode]
   local template = note.lines[note.line]
-  local last
+  -- Cursor and text changes can both fire on every keystroke.
+  local buffer = { buf = b }
+  local last = {}
   local function footer()
     local status = note.status or (prompt and "Draft" or "Daily note")
-    if vim.bo[b].modified then
+    if note.problem then
+      status = "Save failed"
+    elseif note.recovered then
+      status = "Recovered"
+    elseif api.nvim_get_option_value("modified", buffer) then
       status = "Unsaved"
     end
-    if note.recovered then
-      status = "Recovered"
-    end
-    local width = api.nvim_win_get_width(0)
+    local win = api.nvim_get_current_win()
+    local width = api.nvim_win_get_width(win)
     local current_mode = standalone and vim.fn.mode() or ""
     local scrolled = standalone and vim.fn.line("w0") > 1
-    local state = table.concat({
-      status,
-      tostring(note.problem),
-      width,
-      api.nvim_get_current_win(),
-      current_mode,
-      tostring(scrolled),
-    }, "/")
-    if state == last then
+    if
+      last.status == status
+      and last.win == win
+      and last.width == width
+      and last.mode == current_mode
+      and last.scrolled == scrolled
+    then
       return
     end
-    last = state
+    last = { status = status, win = win, width = width, mode = current_mode, scrolled = scrolled }
     if note.problem then
       ui.footer(
         "  Save failed    Press Esc, type :SaveCopy and press Enter to keep your draft  ",
@@ -125,13 +128,11 @@ function M.setup(note, mode, scope, standalone)
       api.nvim_buf_del_extmark(b, ns, note.hint)
       note.hint = nil
     end
-    if not prompt or note.status or note.recovered then
+    if not prompt or note.status or note.recovered or vim.fn.line(".") ~= note.line then
       return
     end
-    local row = note.line - 1
-    local line = api.nvim_buf_get_lines(b, row, row + 1, false)[1]
-    if line == template and api.nvim_win_get_cursor(0)[1] == note.line then
-      local width = api.nvim_win_get_width(0) - api.nvim_strwidth(line) - 5
+    if api.nvim_get_current_line() == template then
+      local width = api.nvim_win_get_width(0) - api.nvim_strwidth(template) - 5
       local hint = { { " " .. ui.clip(prompt, width), "DailyLogMuted" } }
       local room = width - api.nvim_strwidth(prompt)
       for _, tip in ipairs(tips[mode] or {}) do
@@ -142,7 +143,7 @@ function M.setup(note, mode, scope, standalone)
         table.insert(hint, { "    " .. tip[1], "DailyLogKey" })
         table.insert(hint, { " " .. tip[2], "DailyLogMuted" })
       end
-      note.hint = api.nvim_buf_set_extmark(b, ns, row, #line, {
+      note.hint = api.nvim_buf_set_extmark(b, ns, note.line - 1, #template, {
         virt_text = hint,
         virt_text_pos = "eol",
       })

@@ -1,8 +1,7 @@
--- Run from the repository root with nvim --headless -u NONE -i NONE -n -l tests/journals.lua
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local test = dofile("tests/support/nvim.lua")
 local journals = require("daily-log.journals")
 local uv = vim.uv
-local dir = vim.fn.tempname() .. " Manual Logs"
+local dir = test.dir
 local projects = dir .. "/projects"
 local selection = projects .. "/.selected"
 
@@ -34,7 +33,7 @@ local function management()
   assert(vim.deep_equal(journals.list(root, true), { archived }))
   assert(vim.deep_equal(journals.get(root, first.id), archived))
   local ok, err = pcall(journals.add, root, "STUDIO")
-  assert(not ok and err:find("A") and err:find("restore"), err)
+  assert(not ok and tostring(err):find("A") and tostring(err):find("restore"), err)
   assert(not pcall(journals.rename, root, second, "Studio"))
   assert(not pcall(journals.rename, root, renamed, "Stale"))
   assert(not pcall(journals.select, root, archived))
@@ -74,7 +73,7 @@ local function folder_alias()
   assert(vim.deep_equal(journals.selected(root), manual))
 end
 
-local function run()
+test.run("Manual journal", function()
   assert(#journals.list(dir) == 0 and not journals.selected(dir))
   journals.select(dir, nil)
   for _, name in ipairs({ " \t ", "Bad\nname", "Control\0byte" }) do
@@ -118,9 +117,4 @@ local function run()
   assert(vim.fn.readfile(day)[1] == "Keep my notes")
   management()
   folder_alias()
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(dir, "rf")
-assert(ok, err)
-print("Manual journal checks passed")
+end)

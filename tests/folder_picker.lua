@@ -1,17 +1,10 @@
--- nvim --headless -u NONE -i NONE -n -l tests/folder_picker.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local temp = vim.fn.tempname() .. " Folder picker"
-local input = vim.fn.input
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local temp, press = test.dir, test.press
 vim.cmd.runtime("plugin/daily-log.lua")
 local log = require("daily-log")
 
-local function press(key)
-  local callback = vim.fn.maparg(key, "n", false, true).callback
-  assert(callback and callback() ~= false, "Missing or failed mapping " .. key)
-end
-
-local function run()
+test.run("Folder picker", function()
   local repo = temp .. "/app"
   local dir = temp .. "/Journal"
   vim.fn.mkdir(repo .. "/.git", "p")
@@ -44,9 +37,9 @@ local function run()
     assert(api.nvim_get_current_line():find(alias, 1, true), "Archived folder not selected")
   end
 
-  vim.fn.input = function()
+  test.stub(vim.fn, "input", function()
     return alias
-  end
+  end)
   press("P")
   press("r")
   press("<Esc>")
@@ -86,10 +79,4 @@ local function run()
   vim.cmd.Agenda()
   check_agenda()
   press("q")
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.input = input
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Folder picker checks passed")
+end)

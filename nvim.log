@@ -1,0 +1,6 @@
+WRN 2026-12-30T00:13:18.333 ?.48393    server_start:197: Failed to start server: operation not permitted: /var/folders/b9/5kj1zvy11lg3jg9hm7cx10w40000gn/T/nvim.afsalahamed/cGeF2t/nvim.48393.0
+WRN 2026-12-30T03:53:37.596 ?.69938    server_start:197: Failed to start server: operation not permitted: /var/folders/b9/5kj1zvy11lg3jg9hm7cx10w40000gn/T/nvim.afsalahamed/HkA5GB/nvim.69938.0
+WRN 2026-12-30T16:02:57.142 ?.50817    server_start:197: Failed to start server: operation not permitted: /var/folders/b9/5kj1zvy11lg3jg9hm7cx10w40000gn/T/nvim.afsalahamed/4xo53v/nvim.50817.0
+WRN 2026-12-30T16:05:54.764 ?.52590    server_start:197: Failed to start server: operation not permitted: /var/folders/b9/5kj1zvy11lg3jg9hm7cx10w40000gn/T/nvim.afsalahamed/6gpUyF/nvim.52590.0
+WRN 2026-12-30T16:07:36.423 ?.53043    server_start:197: Failed to start server: operation not permitted: /var/folders/b9/5kj1zvy11lg3jg9hm7cx10w40000gn/T/nvim.afsalahamed/XsiJbK/nvim.53043.0
+WRN 2026-12-30T16:10:45.335 ?.53791    server_start:197: Failed to start server: operation not permitted: /var/folders/b9/5kj1zvy11lg3jg9hm7cx10w40000gn/T/nvim.afsalahamed/HeqEj6/nvim.53791.0

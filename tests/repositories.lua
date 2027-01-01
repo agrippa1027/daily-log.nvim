@@ -1,19 +1,12 @@
--- nvim --headless --noplugin -u NONE -i NONE -n -l tests/repositories.lua
+local test = dofile("tests/support/nvim.lua")
 local api, uv = vim.api, vim.uv
-local temp = vim.fn.tempname() .. " Repository tests"
-local input, confirm = vim.fn.input, vim.fn.confirm
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local temp, press = test.dir, test.press
 vim.cmd.runtime("plugin/daily-log.lua")
 local log = require("daily-log")
 local journals = require("daily-log.journals")
 local notes = require("daily-log.notes")
 local day = "2026-05-04"
 local file = "/" .. day .. ".md"
-
-local function press(key)
-  local callback = vim.fn.maparg(key, "n", false, true).callback
-  assert(callback and callback() ~= false, "Missing or failed mapping " .. key)
-end
 
 local function create_from_picker(dir, repo)
   log.setup({ dir = dir })
@@ -29,7 +22,7 @@ local function create_from_picker(dir, repo)
   assert(not uv.fs_stat(repo .. "/.daily-log"))
 end
 
-local function run()
+test.run("Repository binding", function()
   vim.fn.mkdir(temp, "p")
   local base = assert(uv.fs_realpath(temp))
   local dir, repo = base .. "/Journal", base .. "/My App"
@@ -47,10 +40,10 @@ local function run()
 
   -- The source file, not the launch directory or the float, supplies the default.
   local answer = ""
-  vim.fn.input = function(_, default, completion)
+  test.stub(vim.fn, "input", function(_, default, completion)
     assert(default == repo and completion == "dir")
     return answer
-  end
+  end)
   vim.cmd("LogProjectAdd! Cancelled")
   assert(#journals.list(dir) == 0 and not vim.b.daily_log)
   answer = repo .. "/"
@@ -101,12 +94,12 @@ local function run()
   vim.cmd("LogProjectAdd App work")
   press("P")
   answer = repo
-  vim.fn.confirm = function(message, _, default)
+  test.stub(vim.fn, "confirm", function(message, _, default)
     assert(message:find("1 daily note") and default == 1)
     return default
-  end
+  end)
   press("b")
-  vim.fn.confirm = confirm
+  test.stub(vim.fn, "confirm")
   press("<CR>")
   assert(vim.b.daily_log_dir == local_dir)
   press("q")
@@ -187,10 +180,4 @@ local function run()
   assert(journals.selected(dir).repo == moved and not pcall(journals.archive, dir, project))
   assert(log.agenda(day) and vim.fn.search("Local task", "nw") > 0)
   press("q")
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.input, vim.fn.confirm = input, confirm
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Repository binding checks passed")
+end)

@@ -13,6 +13,9 @@ local function day_view(a, today)
   local through = dates.shift(a.day, 7)
   local total, done = 0, 0
   for _, day in ipairs(a.dates) do
+    if day > a.day and day > through then
+      break
+    end
     for _, item in ipairs(a.days[day].items) do
       if day == a.day then
         add(selected, day, item)
@@ -22,7 +25,7 @@ local function day_view(a, today)
         end
       elseif day < a.day and day < today and item.kind == "task" then
         add(earlier, day, item)
-      elseif day > a.day and day <= through and item.kind ~= "done" then
+      elseif day > a.day and item.kind ~= "done" then
         add(week, day, item)
       end
     end
@@ -32,10 +35,10 @@ local function day_view(a, today)
     if day <= a.day then
       local entries = a.days[day].logs
       for j = #entries, 1, -1 do
-        add(logs, day, entries[j])
         if #logs == 5 then
           break
         end
+        add(logs, day, entries[j])
       end
     end
     if #logs == 5 then
@@ -48,9 +51,9 @@ local function day_view(a, today)
     done = done,
     total = total,
     sections = {
-      { "Still open", "Past", earlier },
-      { "Next 7 days", "Plan", week },
-      { "Recent logs", "Log", logs },
+      { title = "Still open", group = "Past", items = earlier },
+      { title = "Next 7 days", group = "Plan", items = week },
+      { title = "Recent logs", group = "Log", items = logs },
     },
   }
 end
@@ -70,9 +73,9 @@ local function open_tasks(a, today)
     title = "Open tasks",
     empty = "No open tasks in this journal.",
     sections = {
-      { "Still open", "Past", earlier },
-      { "Today", "Todo", current },
-      { "Upcoming", "Plan", later },
+      { title = "Still open", group = "Past", items = earlier },
+      { title = "Today", group = "Todo", items = current },
+      { title = "Upcoming", group = "Plan", items = later },
     },
   }
 end
@@ -80,26 +83,33 @@ end
 -- Search the full note, not just the clipped first line of each log.
 -- Map hits back to parsed items so checkboxes still work in results.
 local function search(note, query, results, day)
+  -- Only parse Markdown for notes containing the literal query.
+  if not vim.fn.tolower(note.revision):find(query, 1, true) then
+    return
+  end
   local by_line = {}
   for _, item in ipairs(note.items) do
     by_line[item.line] = item
-    for _, child in ipairs(item.subnotes or {}) do
-      by_line[child.line] = child
+    if item.subnotes then
+      for _, child in ipairs(item.subnotes) do
+        by_line[child.line] = child
+      end
     end
   end
   for _, item in ipairs(note.logs) do
     by_line[item.line] = by_line[item.line] or item
   end
   notes.each_line(note, function(i, line)
-    local item = by_line[i] or { line = i, text = vim.trim(line), kind = "text" }
-    if vim.fn.tolower(item.text):find(query, 1, true) then
-      add(results, day, item)
+    local item = by_line[i]
+    local text = item and item.text or line
+    if text ~= "" and vim.fn.tolower(text):find(query, 1, true) then
+      add(results, day, item or { line = i, text = vim.trim(line), kind = "text" })
     end
   end)
 end
 
 function M.collect(a)
-  local today = dates.resolve()
+  local today = a.today or dates.resolve()
   if a.page == "day" then
     return day_view(a, today)
   elseif a.page == "open" then

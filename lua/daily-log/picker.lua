@@ -27,8 +27,8 @@ end
 -- The picker owns the cursor. Look up the row at action time so that a Vim
 -- search, a mouse click or re-sorting after a rename always targets that row.
 function M.open(scope, day, show, on_back, initial)
-  local archived = initial and initial.archived or false
-  local missing = initial and not archived and initial.dir
+  local archived = (initial and initial.archived) == true
+  local missing = initial and not archived and initial.dir or nil
   local items, buttons, archived_count, notice
   local focus_dir = { [false] = missing or scope.dir, [true] = archived and initial.dir }
   local buf = show(scope, { "" }, false, "Projects", "Daily Log")
@@ -194,7 +194,9 @@ function M.open(scope, day, show, on_back, initial)
 
   local function reload(preferred)
     scope.refresh()
-    missing = missing or scope.unavailable and scope.dir
+    if not missing and scope.unavailable then
+      missing = scope.dir
+    end
     local records, count = journals.list(scope.root, archived)
     -- Bound projects already appear in the list of named journals.
     local folder = scope.folder and not scope.folder.manual and scope.folder

@@ -1,19 +1,14 @@
--- Run with nvim --headless --noplugin -u NONE -i NONE -n -l tests/shortcut_notes.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-vim.opt.rtp:prepend(vim.fn.getcwd())
-local dir = vim.fn.tempname() .. " Shortcut notes"
+local dir, keys = test.dir, test.keys
 local day = "2026-01-08"
 local path = dir .. "/" .. day .. ".md"
-
-local function keys(input)
-  api.nvim_feedkeys(api.nvim_replace_termcodes(input, true, false, true), "mx", false)
-end
 
 local function footer()
   return api.nvim_eval_statusline(vim.wo.statusline, { maxwidth = vim.o.columns }).str
 end
 
-local function run()
+test.run("Shortcut note", function()
   vim.o.columns, vim.o.lines = 96, 28
   vim.o.cmdheight, vim.o.laststatus = 0, 2
   local original_cursor = vim.o.guicursor
@@ -91,9 +86,4 @@ local function run()
   assert(vim.deep_equal(cursor, api.nvim_win_get_cursor(0)), "Untouched draft shifted the date")
   keys("q")
   assert(vim.o.guicursor == original_cursor)
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(dir, "rf")
-assert(ok, err)
-print("Shortcut note checks passed")
+end)

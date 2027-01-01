@@ -76,15 +76,8 @@ end
 
 local function heading(rows, a, data, width)
   local row = line(rows)
-  local time = dates.time(a.day)
-  local today = dates.resolve()
-  local label = data.title
-    or a.day == today and "Today"
-    or a.day == dates.shift(today, 1) and "Tomorrow"
-    or a.day == dates.shift(today, -1) and "Yesterday"
-    or os.date("%a", time)
-  span(row, " " .. label:upper() .. " ", "Marker")
   if data.count then
+    span(row, " " .. data.title:upper() .. " ", "Marker")
     local count = tostring(data.count)
     if a.query then
       span(row, "  " .. ui.clip(a.query, width - #row.text - #count - 6), "Title")
@@ -93,8 +86,14 @@ local function heading(rows, a, data, width)
     span(row, count, "Muted")
     return
   end
-  local long = width >= 50
-  local format = #label == 3 and (long and "%d %B %Y" or "%d %b") or long and "%a, %d %B" or "%d %b"
+  local time = dates.time(a.day)
+  local today = a.today
+  local relative = a.day == today and "TODAY"
+    or a.day == dates.shift(today, 1) and "TOMORROW"
+    or a.day == dates.shift(today, -1) and "YESTERDAY"
+  local label = relative or vim.fn.toupper(os.date("%a", time))
+  span(row, " " .. label .. " ", "Marker")
+  local format = width < 50 and "%d %b" or relative and "%a, %d %B" or "%d %B %Y"
   span(row, "  " .. os.date(format, time), "Title")
   if data.total > 0 then
     local count = ("%d/%d done"):format(data.done, data.total)
@@ -114,13 +113,14 @@ end
 
 -- Show context around a hit even when it falls beyond the visible columns.
 local function snippet(row, text, room, query, group)
-  local start = query and vim.fn.tolower(text):find(vim.fn.tolower(query), 1, true)
+  local lower = query and vim.fn.tolower(text)
+  local start = lower and lower:find(query, 1, true)
   if not start then
     span(row, ui.clip(text, room), group)
     return
   end
   -- Lowercasing a codepoint can change its byte length.
-  local offset = vim.fn.strchars(vim.fn.tolower(text):sub(1, start - 1))
+  local offset = vim.fn.strchars(lower:sub(1, start - 1))
   local prefix = vim.fn.strcharpart(text, 0, offset)
   local remaining = vim.fn.strcharpart(text, offset)
   local keep = math.max(0, room - api.nvim_strwidth(query) - 1)
@@ -136,10 +136,19 @@ local function snippet(row, text, room, query, group)
   span(row, remaining:sub(#hit + 1), group)
 end
 
+-- Only twelve localized month names are needed, even for years of tasks.
+local months = {}
+local function short_date(day)
+  local month = day:sub(6, 7)
+  months[month] = months[month] or os.date("%b", dates.time(day))
+  return day:sub(9) .. " " .. months[month]
+end
+
 local function entries(a, width)
   local data = agenda.collect(a)
+  local query = a.query and vim.fn.tolower(a.query)
   local rows = {}
-  local today = dates.resolve()
+  local today = a.today
   heading(rows, a, data, width)
   -- Keep the rows stationary when feedback replaces the blank line.
   local notice = line(rows)
@@ -153,8 +162,7 @@ local function entries(a, width)
     local item = rec.item
     local text = item.text:gsub("\t", "  ")
     if a.page ~= "day" or (rec.day ~= a.day and item.kind ~= "subnote") then
-      local date = a.page ~= "day" and width >= 40 and rec.day
-        or os.date("%d %b", dates.time(rec.day))
+      local date = a.page ~= "day" and width >= 40 and rec.day or short_date(rec.day)
       span(row, date .. "  ", item.kind == "task" and rec.day < today and "Past" or "Muted")
     end
     if item.kind == "log" then
@@ -170,7 +178,7 @@ local function entries(a, width)
           break
         end
       end
-      if a.query and time and not vim.fn.tolower(rest):find(vim.fn.tolower(a.query), 1, true) then
+      if query and time and not vim.fn.tolower(rest):find(query, 1, true) then
         time, rest = nil, nil
       end
       span(row, time and (time .. " ") or "  •   ", "Plan")
@@ -181,7 +189,7 @@ local function entries(a, width)
       span(row, rec.day == a.day and a.page == "day" and "   " or "  ")
     end
     local column = api.nvim_strwidth(row.text)
-    snippet(row, text, width - column - 2, a.query, item.kind == "done" and "Done" or nil)
+    snippet(row, text, width - column - 2, query, item.kind == "done" and "Done" or nil)
     rec.length = api.nvim_strwidth(row.text)
     if rec.checkbox or a.page == "archive" then
       span(row, string.rep(" ", math.max(0, width - rec.length)))
@@ -229,15 +237,14 @@ local function entries(a, width)
     end
   end
   for _, section in ipairs(data.sections or {}) do
-    local title, group, list = unpack(section)
-    if #list > 0 then
+    if #section.items > 0 then
       if #rows > 2 then
         line(rows, 0)
       end
       local row = line(rows)
-      span(row, title, "Title")
-      span(row, "  " .. #list, group)
-      for _, rec in ipairs(list) do
+      span(row, section.title, "Title")
+      span(row, "  " .. #section.items, section.group)
+      for _, rec in ipairs(section.items) do
         entry(rec)
       end
     end
@@ -289,13 +296,14 @@ end
 local function calendar(a, width)
   local rows = {}
   local first = a.day:sub(1, 8) .. "01"
-  local lead = (os.date("*t", dates.time(first)).wday + 5) % 7
-  local today = dates.resolve()
+  local time = dates.time(first)
+  local lead = (os.date("*t", time).wday + 5) % 7
+  local today = a.today
   local tight = width < 30
   local short = api.nvim_win_get_height(0) < 25
   local pad = tight and 1 or a.wide and 3 or 2
   local row = line(rows, pad)
-  local month = os.date(tight and "%b %Y" or "%B %Y", dates.time(first))
+  local month = os.date(tight and "%b %Y" or "%B %Y", time)
   span(row, month, "Title")
   align(row, math.min(width - 8, tight and 14 or 23))
   span(row, " ‹ ", "Key", "[")
@@ -332,7 +340,7 @@ local function calendar(a, width)
           end
         end
       end
-      span(row, string.format(tight and "%2d" or " %2d", tonumber(day:sub(9))), group, day)
+      span(row, string.format(tight and "%2d" or " %2d", tonumber(day:sub(-2))), group, day)
       span(row, mark, group == "Day" and "Day" or "Mark", day)
     end
   end
@@ -573,9 +581,84 @@ function M.focus(a)
   end
 end
 
+local function decorate(a, row, n, offset)
+  if not row then
+    return
+  end
+  local namespace = offset == 0 and ns or panel_ns
+  for _, part in ipairs(row) do
+    local start, stop = part.start + offset, part.stop + offset
+    if part.group then
+      mark(namespace, n, start, stop, part.group)
+    end
+    if part.key then
+      if part.key == "P" or part.key == "s" then
+        a.project_row = n
+      end
+      a.links[n] = a.links[n] or {}
+      table.insert(a.links[n], { start = start, stop = stop, key = part.key })
+    end
+  end
+  if row.selected and a.panel_top == 1 then
+    a.cursor = { n, offset + row.selected }
+  end
+  local rec = row.entry
+  if rec then
+    rec.row, rec.stop = n, #row.text
+    table.insert(a.entries, rec)
+    a.by_row[n] = #a.entries
+    if not a.history and rec.item.kind == "log" then
+      a.history = #a.entries
+    end
+  end
+end
+
+local function padded(row, width)
+  local text = row and row.text or ""
+  return text .. string.rep(" ", math.max(0, width - api.nvim_strwidth(text)))
+end
+
+-- Keep only the calendar and column offsets for scrolling. The agenda rows
+-- and the full buffer text can be collected as soon as the draw completes.
+local function pin_calendar(a, side, offsets, header, panel)
+  local function paint(n, row)
+    local start = offsets[n]
+    local links = a.links[n]
+    while links and #links > 0 and links[#links].start >= start do
+      table.remove(links)
+    end
+    local body = padded(row, panel)
+    api.nvim_buf_clear_namespace(0, panel_ns, n - 1, n)
+    api.nvim_buf_set_text(0, n - 1, start, n - 1, -1, { body })
+    mark(panel_ns, n, start, start + #body, "Panel", 80)
+    decorate(a, row, n, start)
+  end
+  function a.pin(top)
+    top = math.min(top, #offsets - header - #side + 1)
+    local previous = a.panel_top
+    if top == previous then
+      return
+    end
+    a.panel_top = top
+    vim.bo.modifiable = true
+    for i = 1, #side do
+      local n = previous + header + i - 1
+      if n < top + header or n >= top + header + #side then
+        paint(n)
+      end
+    end
+    for i, row in ipairs(side) do
+      paint(top + header + i - 1, row)
+    end
+    vim.bo.modifiable = false
+    vim.bo.modified = false
+  end
+end
+
 function M.draw(a)
   local width = api.nvim_win_get_width(0)
   local standalone = api.nvim_win_get_config(0).relative == ""
+  a.today = dates.resolve()
   a.wide = width >= 74
   local panel = a.help and math.floor(width / 2) or 33
   local left = a.wide and width - panel - 1 or width
@@ -599,143 +682,49 @@ function M.draw(a)
     end
     side = calendar(a, a.wide and panel or width)
   end
-  local lines = {}
-  a.entries, a.by_row, a.links, a.history = {}, {}, {}, nil
-  local marks = {}
-  local function render(row, offset, n, sidebar)
-    n = n or #lines
-    for _, part in ipairs(row) do
-      local start, stop = part.start + offset, part.stop + offset
-      if part.group then
-        if sidebar then
-          mark(panel_ns, n, start, stop, part.group)
-        else
-          table.insert(marks, { n, start, stop, part.group })
-        end
-      end
-      if part.key then
-        if part.key == "P" or part.key == "s" then
-          a.project_row = n
-        end
-        a.links[n] = a.links[n] or {}
-        table.insert(a.links[n], { start = start, stop = stop, key = part.key })
-      end
-    end
-    if row.selected then
-      if not sidebar or a.panel_top == 1 then
-        a.cursor = { n, offset + row.selected }
-      end
-    end
-    if row.entry then
-      local rec = row.entry
-      rec.row, rec.stop = n, #row.text
-      table.insert(a.entries, rec)
-      a.by_row[n] = #a.entries
-      if not a.history and rec.item.kind == "log" then
-        a.history = #a.entries
-      end
+  local height = api.nvim_win_get_height(0)
+  local top = #header
+  local main = header
+  if not a.wide then
+    vim.list_extend(main, side)
+  end
+  vim.list_extend(main, rows)
+  local count = a.wide and math.max(#main, top + #side, height) or #main
+  local lines, offsets = {}, {}
+  for n = 1, count do
+    if a.wide then
+      local prefix = padded(main[n], left)
+      offsets[n] = #prefix + #"│"
+      lines[n] = prefix .. "│" .. padded(side[n - top], panel)
+    else
+      lines[n] = main[n].text
     end
   end
-  local function append(row)
-    table.insert(lines, row.text)
-    render(row, 0)
-  end
-  -- Continue the same split through the standalone title and statusline.
-  vim.b.daily_log_panel_width = standalone and a.wide and panel or nil
-  a.pin = nil
-  if a.wide then
-    local empty = { text = "" }
-    local offsets = {}
-    local function pair(l, r)
-      local prefix = l.text .. string.rep(" ", math.max(0, left - api.nvim_strwidth(l.text)))
-      local body = r.text .. string.rep(" ", math.max(0, panel - api.nvim_strwidth(r.text)))
-      table.insert(lines, prefix .. "│" .. body)
-      render(l, 0)
-      if l.entry then
-        l.entry.stop = #prefix
-      end
-      table.insert(marks, { #lines, #prefix, #prefix + #"│", "Border" })
-      local start = #prefix + #"│"
-      offsets[#lines] = start
-      if a.help then
-        table.insert(marks, { #lines, start, #lines[#lines], "Panel", 80 })
-        render(r, start)
-      end
-    end
-    for _, row in ipairs(header) do
-      pair(row, empty)
-    end
-    local height = api.nvim_win_get_height(0) - #lines
-    for i = 1, math.max(#rows, #side, height) do
-      pair(rows[i] or empty, a.help and side[i] or empty)
-    end
 
-    -- Pin the calendar to the viewport in long lists. Only update the
-    -- sidebar cells; don't parse notes or rebuild entries during scrolling.
-    if not a.help then
-      local fixed = #side <= height
-      a.panel_top = nil
-      function a.pin(top)
-        top = fixed and math.min(top, #offsets - #header - #side + 1) or 1
-        if top == a.panel_top then
-          return
-        end
-        local previous = a.panel_top
-        a.panel_top = top
-        vim.bo.modifiable = true
-        local function paint(n, row)
-          local start = offsets[n]
-          a.links[n] = vim.tbl_filter(function(link)
-            return link.start < start
-          end, a.links[n] or {})
-          local body = row.text .. string.rep(" ", panel - api.nvim_strwidth(row.text))
-          api.nvim_buf_clear_namespace(0, panel_ns, n - 1, n)
-          api.nvim_buf_set_text(0, n - 1, start, n - 1, -1, { body })
-          mark(panel_ns, n, start, start + #body, "Panel", 80)
-          render(row, start, n, true)
-        end
-        if previous then
-          for i = 1, #side do
-            local n = previous + #header + i - 1
-            if n < top + #header or n >= top + #header + #side then
-              paint(n, empty)
-            end
-          end
-        else
-          for n, start in ipairs(offsets) do
-            mark(panel_ns, n, start, start + panel, "Panel", 80)
-          end
-        end
-        for i, row in ipairs(side) do
-          paint(top + #header + i - 1, row)
-        end
-        vim.bo.modifiable = false
-        vim.bo.modified = false
-      end
-    end
-  else
-    for _, row in ipairs(header) do
-      append(row)
-    end
-    for _, row in ipairs(side) do
-      append(row)
-    end
-    for _, row in ipairs(rows) do
-      append(row)
-    end
-  end
+  a.entries, a.by_row, a.links, a.history = {}, {}, {}, nil
+  a.pin, a.panel_top = nil, 1
+  vim.b.daily_log_panel_width = standalone and a.wide and panel or nil
   vim.bo.modifiable = true
-  api.nvim_buf_set_lines(0, 0, -1, false, lines)
   api.nvim_buf_clear_namespace(0, ns, 0, -1)
   api.nvim_buf_clear_namespace(0, panel_ns, 0, -1)
-  if a.pin then
-    a.pin(1)
-  end
-  for _, m in ipairs(marks) do
-    mark(ns, unpack(m))
-  end
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
   vim.bo.modifiable = false
   vim.bo.modified = false
+  for n, text in ipairs(lines) do
+    decorate(a, main[n], n, 0)
+    if a.wide then
+      local start = offsets[n]
+      if main[n] and main[n].entry then
+        main[n].entry.stop = start - #"│"
+      end
+      mark(ns, n, start - #"│", start, "Border")
+      mark(panel_ns, n, start, #text, "Panel", 80)
+      decorate(a, side[n - top], n, start)
+    end
+  end
+  if a.wide and not a.help and top + #side <= height and count > height then
+    pin_calendar(a, side, offsets, top, panel)
+  end
   a.index = math.min(a.index, #a.entries)
   local rec = a.entries[a.index]
   api.nvim_win_set_cursor(

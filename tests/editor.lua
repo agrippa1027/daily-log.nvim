@@ -1,16 +1,11 @@
--- Run with nvim --headless -u NONE -i NONE -n -l tests/editor.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/daily-log.lua")
-local dir = vim.fn.tempname() .. " Daily Log"
+local dir, keys = test.dir, test.keys
 local path = vim.fs.joinpath(dir, os.date("%Y-%m-%d") .. ".md")
 require("daily-log").setup({ dir = dir })
 
-local function keys(input)
-  api.nvim_feedkeys(api.nvim_replace_termcodes(input, true, false, true), "mx", false)
-end
-
-local function run()
+test.run("Editor", function()
   -- The first project capture displays a hint, but only the user's text is saved.
   vim.fn.mkdir(dir .. "/app/.git", "p")
   api.nvim_buf_set_name(0, dir .. "/app/main.lua")
@@ -93,9 +88,4 @@ local function run()
   vim.cmd.SaveCopy()
   keys("q")
   assert(vim.deep_equal(vim.fn.readfile(path), { "External edit" }))
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(dir, "rf")
-assert(ok, err)
-print("Editor checks passed")
+end)

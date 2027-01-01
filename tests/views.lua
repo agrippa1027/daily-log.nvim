@@ -1,23 +1,14 @@
--- nvim --headless --noplugin -u NONE -i NONE -n -l tests/views.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local dir = vim.fn.tempname() .. " Daily Log views"
-vim.opt.rtp:prepend(vim.fn.getcwd())
+local dir, press, keys = test.dir, test.press, test.keys
 local log = require("daily-log")
 local dates = require("daily-log.dates")
 local today = dates.resolve()
 local tomorrow = dates.shift(today, 1)
 local old = dates.shift(today, -29)
 local later = dates.shift(today, 35)
-local mouse, input = vim.fn.getmousepos, vim.fn.input
 local function path(day)
   return dir .. "/" .. day .. ".md"
-end
-local function keys(input)
-  api.nvim_feedkeys(api.nvim_replace_termcodes(input, true, false, true), "mx", false)
-end
-local function press(key)
-  local cb = vim.fn.maparg(key, "n", false, true).callback
-  assert(cb and cb(), "Mapping failed " .. key)
 end
 local function selected(text)
   local line = api.nvim_get_current_line()
@@ -32,16 +23,7 @@ local function row(text)
 end
 local function click(n, column)
   local line = vim.fn.getline(n)
-  vim.fn.getmousepos = function()
-    return {
-      winid = api.nvim_get_current_win(),
-      line = n,
-      column = column,
-      wincol = api.nvim_strwidth(line:sub(1, column - 1)) + 1,
-    }
-  end
-  press("<LeftMouse>")
-  vim.fn.getmousepos = mouse
+  test.click(n, column, api.nvim_strwidth(line:sub(1, column - 1)) + 1)
 end
 local function fixture()
   vim.fn.mkdir(dir, "p")
@@ -133,6 +115,24 @@ local function views()
   keys("A")
   selected("Résumé edited")
 end
+local function task_updates()
+  local open = io.open
+  local unrelated = 0
+  test.stub(io, "open", function(file, mode)
+    if file == path(later) then
+      unrelated = unrelated + 1
+    end
+    return open(file, mode)
+  end)
+  keys("<Space>uxum<CR>u")
+  test.stub(io, "open")
+  assert(unrelated == 0, "Editing a task reread an unrelated note")
+  selected("Résumé edited")
+  keys("<Space>P<Esc>u")
+  selected("[ ]")
+  assert(not vim.uv.fs_stat(path(tomorrow)))
+end
+
 local function reschedule()
   local before = vim.fn.readfile(path(today))
   keys("m")
@@ -181,9 +181,9 @@ local function reschedule()
   selected("Résumé edited")
 end
 local function layout()
-  vim.fn.input = function()
+  test.stub(vim.fn, "input", function()
     return "A.B"
-  end
+  end)
   for _, width in ipairs({ 100, 96, 84, 74, 73, 55, 42, 33, 30, 29, 28, 24, 22 }) do
     vim.o.columns = width
     api.nvim_exec_autocmds("VimResized", {})
@@ -226,16 +226,13 @@ local function scroll()
   assert(vim.deep_equal(vim.fn.readfile(path(today)), tasks))
 end
 
-local ok, err = xpcall(function()
+test.run("Agenda view", function()
   vim.o.columns, vim.o.lines, vim.o.cmdheight, vim.o.laststatus = 96, 28, 0, 2
   log.setup({ dir = dir, standalone = true })
   fixture()
   views()
+  task_updates()
   reschedule()
   layout()
   scroll()
-end, debug.traceback)
-vim.fn.getmousepos, vim.fn.input = mouse, input
-vim.fn.delete(dir, "rf")
-assert(ok, err)
-print("Agenda view checks passed")
+end)

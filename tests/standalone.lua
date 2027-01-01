@@ -1,15 +1,6 @@
--- nvim --headless --noplugin -u NONE -i NONE -n -l tests/standalone.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local cwd = vim.fn.getcwd()
-local temp = vim.fn.tempname() .. " Standalone"
-local input = vim.fn.input
-vim.opt.rtp:prepend(cwd)
-
-local function press(key)
-  local mapping = vim.fn.maparg(key, "n", false, true)
-  assert(mapping.callback, "Missing mapping " .. key)
-  assert(mapping.callback() ~= false, "Mapping failed " .. key)
-end
+local temp, press = test.dir, test.press
 
 local function sidebar(width)
   vim.cmd.redraw()
@@ -32,7 +23,7 @@ local function sidebar(width)
   end
 end
 
-local function run()
+test.run("Standalone project", function()
   -- The shortcut starts without a source file, repository or plugin scripts.
   vim.o.cmdheight = 0
   vim.o.laststatus = 2
@@ -60,9 +51,9 @@ local function run()
   local today = "/" .. dates.resolve("today") .. ".md"
   local tomorrow = "/" .. dates.resolve("tomorrow") .. ".md"
   local answer = "House repairs"
-  vim.fn.input = function()
+  test.stub(vim.fn, "input", function()
     return answer
-  end
+  end)
 
   assert(log.open("agenda", "tomorrow"))
   assert(vim.b.daily_log_dir == dir)
@@ -150,11 +141,4 @@ local function run()
   vim.cmd.Agenda()
   assert(vim.b.daily_log_dir == dir and journals.selected(dir).dir == house.dir)
   press("q")
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.input = input
-vim.cmd.lcd(vim.fn.fnameescape(cwd))
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Standalone project checks passed")
+end)

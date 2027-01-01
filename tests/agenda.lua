@@ -1,14 +1,9 @@
--- Run from the repository root with nvim --headless -u NONE -i NONE -n -l tests/agenda.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local dir = vim.fn.tempname() .. " Agenda"
+local dir, keys = test.dir, test.keys
 local journal = dir .. "/Journal"
-vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/daily-log.lua")
 require("daily-log").setup({ dir = journal })
-
-local function keys(input)
-  api.nvim_feedkeys(api.nvim_replace_termcodes(input, true, false, true), "mx", false)
-end
 
 local function search()
   vim.cmd([[silent execute "normal! /Bravo\<CR>"]])
@@ -124,14 +119,13 @@ local function check_rows(command, wide)
   -- The first click removes this upcoming task. The second must not open its neighbor.
   local row = vim.fn.search("Prepare invoice", "nw")
   local column = assert(vim.fn.getline(row):find("[ ]", 1, true))
-  local mouse = vim.fn.getmousepos
-  vim.fn.getmousepos = function()
+  test.stub(vim.fn, "getmousepos", function()
     return { winid = api.nvim_get_current_win(), line = row, column = column }
-  end
+  end)
   for _, key in ipairs({ "<LeftMouse>", "<2-LeftMouse>" }) do
     vim.fn.maparg(key, "n", false, true).callback()
   end
-  vim.fn.getmousepos = mouse
+  test.stub(vim.fn, "getmousepos")
   assert(vim.deep_equal(vim.fn.readfile(next_day), { "- [x] Prepare invoice", "- [ ] Neighbor" }))
   assert(vim.bo.filetype == "dailylogagenda", "Double click opened the next task")
   keys("q")
@@ -232,7 +226,7 @@ local function check_layout()
   keys("q")
 end
 
-local function run()
+test.run("Agenda", function()
   first_project()
   vim.cmd.Log()
   api.nvim_set_current_line("Global decision")
@@ -249,9 +243,4 @@ local function run()
   end
   check_subnotes()
   check_layout()
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(dir, "rf")
-assert(ok, err)
-print("Agenda checks passed")
+end)

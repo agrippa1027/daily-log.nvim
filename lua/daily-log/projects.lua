@@ -33,14 +33,18 @@ local function find_root(markers)
   end
 end
 
+function M.slug(name)
+  local slug = vim.fn.strcharpart(name, 0, 48):gsub("[^%w._\128-\255-]+", "-")
+  slug = slug:gsub("^[.-]+", ""):gsub("[.-]+$", "")
+  return slug == "" and "project" or slug
+end
+
 function M.for_root(dir, root)
   local name = vim.fs.basename(root):gsub("%c", " ")
   if name == "" then
     name = root
   end
-  local slug = vim.fn.strcharpart(name, 0, 48):gsub("[^%w._\128-\255-]+", "-")
-  slug = slug:gsub("^[.-]+", ""):gsub("[.-]+$", "")
-  local id = (slug == "" and "project" or slug) .. "-" .. vim.fn.sha256(root):sub(1, 12)
+  local id = M.slug(name) .. "-" .. vim.fn.sha256(root):sub(1, 12)
   local store = vim.fs.joinpath(dir, "projects", id)
   return { root = root, name = name, id = id, store = store, dir = store }
 end

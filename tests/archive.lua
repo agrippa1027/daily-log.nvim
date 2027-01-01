@@ -1,18 +1,11 @@
--- Run with nvim --headless -u NONE -i NONE -n -l tests/archive.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local temp = vim.fn.tempname() .. " Daily Log"
-local mouse = vim.fn.getmousepos
+local temp, press = test.dir, test.press
 local marker = " <!-- daily-log:archived -->"
 local tested = {}
-vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/daily-log.lua")
 require("daily-log").setup({ dir = temp .. "/Journal" })
 local dates = require("daily-log.dates")
-
-local function press(key)
-  local mapping = vim.fn.maparg(key, "n", false, true)
-  assert(mapping.callback and mapping.callback() ~= false, "Failed mapping " .. key)
-end
 
 local function row(text)
   return vim.fn.search(text, "nw")
@@ -26,10 +19,7 @@ end
 
 local function click(text, label)
   local n = row(text)
-  vim.fn.getmousepos = function()
-    return { winid = api.nvim_get_current_win(), line = n, column = 2 }
-  end
-  press("<LeftMouse>")
+  test.click(n, 2)
   local ns = api.nvim_get_namespaces()["daily-log-selection"]
   local col
   for _, mark in
@@ -46,11 +36,7 @@ local function click(text, label)
     end
   end
   assert(col, "Missing action " .. label)
-  vim.fn.getmousepos = function()
-    return { winid = api.nvim_get_current_win(), line = n, column = col, wincol = col }
-  end
-  press("<LeftMouse>")
-  vim.fn.getmousepos = mouse
+  test.click(n, col, col)
 end
 
 local function stale(file)
@@ -132,7 +118,7 @@ local function check(command, id)
   press("q")
 end
 
-local function run()
+test.run("Archive", function()
   vim.o.columns = 110
   vim.fn.mkdir(temp .. "/repo/.git", "p")
   api.nvim_buf_set_name(0, temp .. "/repo/main.lua")
@@ -140,10 +126,4 @@ local function run()
   check("ProjectAgenda", 2)
   vim.o.columns = 68
   check("LogProjectAdd House repairs", 3)
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.getmousepos = mouse
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Archive checks passed")
+end)

@@ -16,8 +16,7 @@ local function collect(source, destination)
     return files
   end
   for name, kind in vim.fs.dir(source.dir) do
-    local day = name:match("^(%d%d%d%d%-%d%d%-%d%d)%.md$")
-    if kind == "file" and day and dates.time(day) then
+    if kind == "file" and dates.from_filename(name) then
       local from = join(source.dir, name)
       files[#files + 1] = {
         from = from,
@@ -97,12 +96,12 @@ function M.on_bind(source, repo, choose, bind)
     return assert(bind(), "Could not verify the repository binding.")
   end)
 
-  -- Never remove a replacement or an edit made by another writer.
+  -- Rollback must keep the copy if the original changed or disappeared.
   local leftovers = {}
   for _, file in ipairs(files) do
     if file.copy then
       local path = ok and file.from or file.to
-      local safe = unchanged(file.to, file.copy) and (not ok or unchanged(file.from, file.original))
+      local safe = unchanged(file.to, file.copy) and unchanged(file.from, file.original)
       if not safe or not uv.fs_unlink(path) then
         leftovers[#leftovers + 1] = path
       end

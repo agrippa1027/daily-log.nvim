@@ -1,9 +1,7 @@
--- Run from the repository root with nvim --headless -u NONE -i NONE -n -l tests/projects.lua
-local cwd = vim.fn.getcwd()
-vim.opt.rtp:prepend(cwd)
+local test = dofile("tests/support/nvim.lua")
 local projects = require("daily-log.projects")
-local temp = vim.fn.tempname() .. " Project Tests"
-local function run()
+local temp = test.dir
+test.run("Project resolution", function()
   vim.fn.mkdir(temp, "p")
   local base = vim.fs.normalize(assert(vim.uv.fs_realpath(temp)))
   local logs = base .. "/Daily Log"
@@ -45,10 +43,4 @@ local function run()
   assert(vim.uv.fs_symlink(repo .. "/src", base .. "/alias", { dir = true }))
   assert(from(base .. "/alias/missing/new.lua").dir == first.dir)
   assert(not vim.uv.fs_stat(logs), "Project lookup must not create any log files or directories")
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.cmd.lcd(vim.fn.fnameescape(cwd))
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Project resolution checks passed")
+end)

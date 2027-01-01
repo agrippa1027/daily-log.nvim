@@ -268,7 +268,7 @@ The agenda collects checkboxes throughout the note and skips YAML frontmatter an
 Simplified the date picker.
 ```
 
-If a file changes on disk while you're editing, the plugin keeps your draft open. Use `:SaveCopy` in normal mode to save it alongside the original as `YYYY-MM-DD-draft-*.md`. Compare the files before continuing. The agenda ignores draft copies. If a task changes while you're in the agenda, refresh with **r** before trying again.
+If a file changes on disk while you're editing, the plugin keeps your draft open. Use `:SaveCopy` in normal mode to save it alongside the original as `YYYY-MM-DD-draft-*.md`. Compare the files before continuing. The agenda ignores draft copies. Task changes update only the affected days in the open agenda. Press **r** to pick up edits made elsewhere or to refresh after a conflict.
 
 ## Development
 

@@ -1,8 +1,7 @@
--- Run with nvim --headless -u NONE -i NONE -n -l tests/theme.lua
+local test = dofile("tests/support/nvim.lua")
 local api = vim.api
-local temp = vim.fn.tempname() .. " Daily Log"
+local temp = test.dir
 local dir = temp .. "/Journal"
-vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/daily-log.lua")
 
 local function hl(name)
@@ -34,11 +33,43 @@ local function resize(relative)
   end
 end
 
-local function run()
+local function check_resize_lifetime(log)
+  local function listeners()
+    return #api.nvim_get_autocmds({ event = "VimResized" })
+  end
+  local before, source = listeners(), api.nvim_get_current_win()
+  vim.o.columns = 112
+  assert(log.agenda())
+  local float = api.nvim_get_current_win()
+  api.nvim_set_current_win(source)
+  vim.o.columns = 48
+  api.nvim_exec_autocmds("VimResized", {})
+  assert(api.nvim_get_current_win() == source)
+  local title = api.nvim_buf_get_lines(api.nvim_win_get_buf(float), 0, 1, false)[1]
+  assert(api.nvim_strwidth(title) <= api.nvim_win_get_width(float), "Unfocused agenda stayed wide")
+
+  assert(log.todo())
+  local draft = api.nvim_get_current_buf()
+  api.nvim_set_current_line("- [ ] Recovered")
+  local active = listeners()
+  api.nvim_win_close(0, true)
+  assert(listeners() == before, "Closed draft still listens for resize")
+  assert(log.agenda() and api.nvim_get_current_buf() == draft)
+  assert(listeners() == active, "Recovered draft duplicated resize callbacks")
+  vim.fn.maparg("q", "n", false, true).callback()
+  assert(listeners() == before)
+end
+
+test.run("Theme", function()
   vim.o.background = "dark"
   local scheme, normal = vim.g.colors_name, hl("Normal")
   local log = require("daily-log")
   log.setup({ dir = dir })
+  local clip = require("daily-log.ui").clip
+  assert(clip("wide", 1) == "…" and clip("wide", 3) == "wi…")
+  assert(clip("界界a", 5) == "界界a" and clip(("界"):rep(100), 6) == "界界…")
+  assert(clip("é界界", 3) == "é…")
+  check_resize_lifetime(log)
   assert(log.agenda())
   local fallback = hl("DailyLogNormal")
   assert(fallback.bg == 0x1c1c1c and fallback.fg == 0xbcbcbc, "Wrong fallback palette")
@@ -81,9 +112,4 @@ local function run()
   assert(vim.g.colors_name == "hubbamax" and vim.deep_equal(hl("Normal"), normal))
   assert(not normal.bg and not hl("DailyLogNormal").bg, "Standalone lost transparency")
   palette()
-end
-
-local ok, err = xpcall(run, debug.traceback)
-vim.fn.delete(temp, "rf")
-assert(ok, err)
-print("Theme checks passed")
+end)

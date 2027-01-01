@@ -3,6 +3,10 @@ if vim.g.loaded_daily_log then
 end
 vim.g.loaded_daily_log = true
 
+local function complete(prefix)
+  return require("daily-log.dates").complete(prefix)
+end
+
 local function command(name, mode, desc, date, scope)
   if vim.fn.exists(":" .. name) == 2 then
     return
@@ -12,22 +16,7 @@ local function command(name, mode, desc, date, scope)
   end, {
     desc = desc,
     nargs = date and "?" or 0,
-    complete = date and function(prefix)
-      return vim.tbl_filter(function(value)
-        return vim.startswith(value, prefix:lower())
-      end, {
-        "today",
-        "tomorrow",
-        "yesterday",
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-      })
-    end or nil,
+    complete = date and complete or nil,
   })
 end
 
