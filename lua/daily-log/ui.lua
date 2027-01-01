@@ -85,6 +85,11 @@ function M.clip(text, width)
   if width <= 0 then
     return ""
   end
+  -- A printable ASCII string occupies exactly one cell per byte. Avoid
+  -- Neovim text conversions on every row of a long agenda.
+  if not text:find("[^ -~]") then
+    return #text <= width and text or text:sub(1, width - 1) .. "…"
+  end
   if vim.fn.strdisplaywidth(text) <= width then
     return text
   end
@@ -104,6 +109,9 @@ function M.clip(text, width)
 end
 
 local function title(label, caption, width)
+  if label == "Global · All projects" and width < 34 then
+    return " " .. M.clip(width < 23 and "Global + projects" or label, width - 2) .. " "
+  end
   if vim.fn.strdisplaywidth(label .. caption) + 7 > width then
     caption = caption:match("%d%d%d%d%-%d%d%-%d%d$") or caption
     if label == "Daily Log · Global" then
@@ -122,7 +130,9 @@ end
 
 local function layout(buf, label, caption)
   local note = vim.bo[buf].buftype == "acwrite"
-  local width = math.max(1, math.min(note and 82 or 106, vim.o.columns - 4))
+  -- Keep the complete week visible even in a 22-column terminal.
+  local edge = vim.o.columns < 26
+  local width = edge and vim.o.columns or math.min(note and 82 or 106, vim.o.columns - 4)
   local rows = note and math.max(15, math.min(26, api.nvim_buf_line_count(buf) + 3)) or 22
   local height = math.max(1, math.min(rows, vim.o.lines - vim.o.cmdheight - 4))
   return {
@@ -131,7 +141,7 @@ local function layout(buf, label, caption)
     height = height,
     row = math.max(0, math.floor((vim.o.lines - vim.o.cmdheight - height - 2) / 2)),
     col = math.max(0, math.floor((vim.o.columns - width - 2) / 2)),
-    border = "rounded",
+    border = edge and { "", "─", "", "", "", "─", "", "" } or "rounded",
     title = title(label, caption, width - (note and 2 or 0)),
     title_pos = "left",
   }
@@ -176,19 +186,24 @@ function M.on_resize(callback)
   })
 end
 
-function M.footer(...)
+function M.footer_for(name, ...)
   local win = api.nvim_get_current_win()
   local panel = vim.b.daily_log_panel_width
   local width = api.nvim_win_get_width(win) - (panel and panel + 1 or 0)
+  local prefix = name and " " .. name .. "  " or ""
+  local available = width - api.nvim_strwidth(prefix)
   local message
   for i = 1, select("#", ...) do
     local variant = select(i, ...)
-    if vim.fn.strdisplaywidth(variant) <= width then
+    if name then
+      variant = variant:gsub("^ +", "")
+    end
+    if vim.fn.strdisplaywidth(variant) <= available then
       message = variant
       break
     end
   end
-  message = message or M.clip(select(-1, ...), width)
+  message = prefix .. (message or M.clip(name and "? help " or select(-1, ...), available))
   if api.nvim_win_get_config(win).relative == "" then
     local tail = panel and "%=%#DailyLogBorder#│%#DailyLogPanel#" .. string.rep(" ", panel) or ""
     -- Two spaces delimit actions. Keep key names legible at a glance.
@@ -204,6 +219,10 @@ function M.footer(...)
       { footer = { { message, "DailyLogMuted" } }, footer_pos = "center" }
     )
   end
+end
+
+function M.footer(...)
+  M.footer_for(nil, ...)
 end
 
 function M.show(buf, win, label, caption, standalone)

@@ -1,6 +1,6 @@
 # daily-log.nvim — a Neovim agenda for Markdown daily notes
 
-Open **`:Agenda`** to see today's plan, unfinished tasks and the next seven days alongside a monthly calendar. Daily Log keeps one Markdown file per day. Check off a task in the agenda and the plugin updates the original line.
+Open **`:Agenda`** to see your global notes and active projects together. Check today's plan, browse open tasks with **O**, or read all timestamped logs with **T**. Daily Log keeps one Markdown file per day in each journal. Checking off a task updates its original line.
 
 Capture a note with `:Log`, schedule a task with `:LogTodo tomorrow` or block out time with `:LogPlan fri`. Use `:ProjectAgenda` to keep a separate journal for the current project.
 
@@ -29,11 +29,30 @@ Choose a date with the arrows. Press **Enter** to add a task, **p** to plan a ti
 Press **Tab** to reach your entries, then **↑/↓** to pick one. **Space** checks off a task. **e** starts typing at the end of an entry. **Enter** opens its original line for review. Press **?** for shortcuts or **Esc** to step back.
 
 - **Day** shows the selected date, unfinished work, the next seven days and recent logs. **D** returns here.
-- **Open** (**O**, capital O) brings together unfinished tasks from every date in this journal. See overdue tasks, today's work and future commitments together.
+- **Open** (**O**, capital O) brings together unfinished tasks from every date. Press **C** to include completed tasks, or press it again to hide them.
 - **Archive** (**A**) holds tasks you set aside. Select a task and press **x** to restore it.
-- **Find** (**/**) searches this journal across all dates, including completed tasks, plan subnotes and the full text of log entries. Type a phrase and press **Enter**. Matches are literal and case-insensitive. Search skips archived tasks, YAML frontmatter and fenced code.
+- **Timeline** (**T**) lists every timestamped log entry, newest first. Press **Enter** on a preview to read the full entry.
+- **Find** (**/**) searches across all dates, including completed tasks, plan subnotes and the full text of log entries. Type a phrase and press **Enter**. Matches are literal and case-insensitive. Search skips archived tasks, YAML frontmatter and fenced code.
 
 The calendar sits beside your entries at 74 columns and above them in narrower windows. Short, narrow windows show just the selected week. The coral marker follows the selected date, and a stroke marks the active view. Daily Log keeps your colorscheme and respects Hubbamax transparency.
+
+## Work across projects
+
+In **Global**, each row shows its journal before the checkbox or time. The calendar dots and progress count cover all visible journals. Press **P** and choose **Global journal** to get here from a project.
+
+```text
+Global   [ ]   Book train tickets
+Atlas    [x]   Review the release notes
+Studio   14:00 Design review
+
+Recent logs  2                         T All logs
+12 May  Studio   15:10  Approved the new layout
+12 May  Atlas    09:30  Published the release
+```
+
+- **Edit in place.** Toggle, archive, restore, move and undo act on the row's journal. **Enter** or **e** opens its source note. **Ctrl-G** returns to the same global view without switching your standalone project.
+- **Capture in Global.** The **a**, **p** and **L** keys add to the global journal even when a project row is selected. Use **P** to choose a project before capturing there. A project agenda shows only that project's notes.
+- **Refresh with r.** Global includes named projects, available repository bindings and folder journals under `<dir>/projects/`. Older folder journals may show a shortened folder name. Matching names get distinct labels. Archived projects, unavailable repositories and symbolic links to project notes are skipped.
 
 ## Move a task to another day
 
@@ -144,7 +163,7 @@ Press **Ctrl-G** to see the plan and its indented subnotes in the agenda. Use **
 
 Select an open or completed task with a click or **Tab** and **↑/↓**. Click **[Archive]** or press **x**. The task disappears from the agenda, progress counts and calendar dots. When space is tight, **[×]** archives and **[↶]** restores.
 
-Press **A** to see archived tasks across all dates in the current journal. Click **[Restore]** or press **x** to put a task back on its original date with its checkbox unchanged. **Esc** or **A** returns to the agenda.
+Press **A** to see archived tasks across all dates in the current view. Click **[Restore]** or press **x** to put a task back on its original date with its checkbox unchanged. **Esc** or **A** returns to the agenda.
 
 Daily Log keeps the original Markdown line and appends `<!-- daily-log:archived -->`. Restoring the task removes that marker.
 
@@ -207,8 +226,9 @@ These bindings apply inside the Daily Log window.
 | `L` | Write a timestamped log entry for the selected day |
 | `p` / `o` | Add a plan item or open the day |
 | `P` or Ctrl-P / `+` | Choose a journal or create a project |
-| `D` / `O` / `A` | Day, all open tasks or archived tasks |
-| `/` | Find text across the current journal |
+| `D` / `O` / `A` / `T` | Day, open tasks, archived tasks or the log timeline |
+| `C` | Show all tasks, including completed ones. Press again for open tasks only |
+| `/` | Find text in all active journals from Global, or in the selected project |
 | `s` | Switch journals and keep the date. Opens the picker if no project is available |
 | `H` / `G` | Jump to recent logs or the last entry |
 | Tab | Switch between the calendar and the last focused agenda row |
@@ -224,7 +244,7 @@ These bindings apply inside the Daily Log window.
 
 A dot marks a day with an open task or plan. With mouse support enabled, click a date to select it, double-click to add a task, or click a checkbox to toggle it.
 
-**Recent logs** shows up to five timestamped entries on or before the selected day. Press **Enter** on a preview to edit the original line.
+**Recent logs** shows up to five timestamped entries on or before the selected day. Press **H** to jump there, **T** for all dates, or **Enter** on a preview to edit the original line.
 
 | In a note | Action |
 | --- | --- |
@@ -272,12 +292,13 @@ If a file changes on disk while you're editing, the plugin keeps your draft open
 
 ## Development
 
-Run the checks from the repository root. They use a temporary directory.
+Run the checks from the repository root. They use temporary journals. The workspace config tells Lua Language Server that Neovim provides `vim` and uses LuaJIT. StyLua uses the repository's two-space indentation.
 
 ```sh
 for suite in tests/*.lua; do
   nvim --headless --noplugin -u NONE -i NONE -n -l "$suite" || exit 1
 done
+stylua --check lua plugin tests
 ```
 
 The initial version was vibe-coded with OpenAI Codex using **GPT-6.3 Astra** (`gpt-6.3-astra`).

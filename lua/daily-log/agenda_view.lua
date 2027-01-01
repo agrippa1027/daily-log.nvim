@@ -1,479 +1,13 @@
 local api = vim.api
 local ui = require("daily-log.ui")
 local dates = require("daily-log.dates")
-local agenda = require("daily-log.agenda")
+local layout = require("daily-log.agenda_layout")
+local content = require("daily-log.agenda_rows")
+local line, span = layout.line, layout.span
 local ns = api.nvim_create_namespace("daily-log-agenda")
 local panel_ns = api.nvim_create_namespace("daily-log-sidebar")
 local focus_ns = api.nvim_create_namespace("daily-log-selection")
 local M = {}
-
--- Assemble the agenda and the calendar independently. The final pass records
--- byte offsets for highlights, mouse targets and native Vim cursor motions.
-local function line(rows, indent)
-  local row = { text = string.rep(" ", indent or 2) }
-  rows[#rows + 1] = row
-  return row
-end
-
-local function span(row, text, group, key)
-  local start = #row.text
-  row.text = row.text .. text
-  if #text > 0 and (group or key) then
-    row[#row + 1] = { start = start, stop = #row.text, group = group, key = key }
-  end
-end
-
-local function align(row, col)
-  span(row, string.rep(" ", math.max(1, col - api.nvim_strwidth(row.text))))
-end
-
-local function link(row, key, label)
-  span(row, key, "Key", key)
-  span(row, " " .. label, "Muted", key)
-end
-
--- Give the active tab a tapered stroke on the line below its label.
-local function navigation(a, width)
-  local rows = {}
-  local top = line(rows)
-  local tabs = { { "Day", "D" }, { "Open", "O" }, { "Archive", "A" }, { "/ Find", "/" } }
-  local current = ({ day = "D", open = "O", archive = "A", find = "/" })[a.page]
-  local gap = width < 36 and 2 or 3
-  local room = width - 4 - 20 - gap * 3
-  if a.scope.standalone then
-    local label = a.scope.label
-    if room < 20 then
-      label = a.scope.project and a.scope.target.name or "Global"
-    end
-    if room < 10 then
-      span(top, ui.clip(label, width - 3), "Title", "P")
-      top = line(rows)
-    else
-      span(top, ui.clip(label, room - 2), "Title", "P")
-      align(top, room + 2)
-    end
-  end
-  local stroke = line(rows, 0)
-  if width < 29 then
-    tabs = { { "D", "D" }, { "O", "O" }, { "A", "A" }, { "/", "/" } }
-  end
-  for i, tab in ipairs(tabs) do
-    if i > 1 then
-      span(top, string.rep(" ", gap))
-    end
-    local name, key = unpack(tab)
-    local active = key == current
-    if active then
-      align(stroke, api.nvim_strwidth(top.text) - 1)
-      local brush = #name < 3 and "━" or "╺" .. string.rep("━", #name - 1) .. "╾╴"
-      span(stroke, brush, "Stroke", key)
-    end
-    span(top, name:sub(1, 1), active and "Title" or "Key", key)
-    span(top, name:sub(2), active and "Title" or "Muted", key)
-  end
-  return rows
-end
-
-local function heading(rows, a, data, width)
-  local row = line(rows)
-  if data.count then
-    span(row, " " .. data.title:upper() .. " ", "Marker")
-    local count = tostring(data.count)
-    if a.query then
-      span(row, "  " .. ui.clip(a.query, width - #row.text - #count - 6), "Title")
-    end
-    align(row, width - #count - 2)
-    span(row, count, "Muted")
-    return
-  end
-  local time = dates.time(a.day)
-  local today = a.today
-  local relative = a.day == today and "TODAY"
-    or a.day == dates.shift(today, 1) and "TOMORROW"
-    or a.day == dates.shift(today, -1) and "YESTERDAY"
-  local label = relative or vim.fn.toupper(os.date("%a", time))
-  span(row, " " .. label .. " ", "Marker")
-  local format = width < 50 and "%d %b" or relative and "%a, %d %B" or "%d %B %Y"
-  span(row, "  " .. os.date(format, time), "Title")
-  if data.total > 0 then
-    local count = ("%d/%d done"):format(data.done, data.total)
-    local available = width - api.nvim_strwidth(row.text .. count) - 4
-    if available >= 0 then
-      local bar = available >= 10 and 8 or 0
-      align(row, width - #count - 2 - (bar > 0 and bar + 2 or 0))
-      if bar > 0 then
-        local filled = math.floor(bar * data.done / data.total + 0.5)
-        span(row, string.rep("━", filled), "Stroke")
-        span(row, string.rep("━", bar - filled) .. "  ", "Rule")
-      end
-      span(row, count, data.done == data.total and "Todo" or "Muted")
-    end
-  end
-end
-
--- Show context around a hit even when it falls beyond the visible columns.
-local function snippet(row, text, room, query, group)
-  local lower = query and vim.fn.tolower(text)
-  local start = lower and lower:find(query, 1, true)
-  if not start then
-    span(row, ui.clip(text, room), group)
-    return
-  end
-  -- Lowercasing a codepoint can change its byte length.
-  local offset = vim.fn.strchars(lower:sub(1, start - 1))
-  local prefix = vim.fn.strcharpart(text, 0, offset)
-  local remaining = vim.fn.strcharpart(text, offset)
-  local keep = math.max(0, room - api.nvim_strwidth(query) - 1)
-  if api.nvim_strwidth(prefix) > keep then
-    local n = math.floor(keep / 2)
-    prefix = keep > 0 and "…" .. vim.fn.strcharpart(text, offset - n, n) or ""
-    prefix = ui.clip(prefix, keep)
-  end
-  span(row, prefix, group)
-  remaining = ui.clip(remaining, room - api.nvim_strwidth(prefix))
-  local hit = vim.fn.strcharpart(remaining, 0, vim.fn.strchars(query))
-  span(row, hit, "Marker")
-  span(row, remaining:sub(#hit + 1), group)
-end
-
--- Only twelve localized month names are needed, even for years of tasks.
-local months = {}
-local function short_date(day)
-  local month = day:sub(6, 7)
-  months[month] = months[month] or os.date("%b", dates.time(day))
-  return day:sub(9) .. " " .. months[month]
-end
-
-local function entries(a, width)
-  local data = agenda.collect(a)
-  local query = a.query and vim.fn.tolower(a.query)
-  local rows = {}
-  local today = a.today
-  heading(rows, a, data, width)
-  -- Keep the rows stationary when feedback replaces the blank line.
-  local notice = line(rows)
-  if a.undo then
-    link(notice, "u", "Undo")
-    span(notice, "  " .. ui.clip(a.undo.message, width - 11), "Muted")
-  end
-  local function entry(rec)
-    local row = line(rows, rec.indent)
-    row.entry = rec
-    local item = rec.item
-    local text = item.text:gsub("\t", "  ")
-    if a.page ~= "day" or (rec.day ~= a.day and item.kind ~= "subnote") then
-      local date = a.page ~= "day" and width >= 40 and rec.day or short_date(rec.day)
-      span(row, date .. "  ", item.kind == "task" and rec.day < today and "Past" or "Muted")
-    end
-    if item.kind == "log" then
-      span(row, item.time .. "  ", "Log")
-    elseif item.kind == "subnote" then
-      span(row, "◦  ", "Muted")
-    elseif item.kind == "plan" then
-      local time, rest = text:match("^(%d%d?:%d%d)%s+(.+)$")
-      for _, dash in ipairs({ "–", "-", "—" }) do
-        local range, body = text:match("^(%d%d?:%d%d%s*" .. dash .. "%s*%d%d?:%d%d)%s+(.+)$")
-        if range and width >= 40 then
-          time, rest = range, body
-          break
-        end
-      end
-      if query and time and not vim.fn.tolower(rest):find(query, 1, true) then
-        time, rest = nil, nil
-      end
-      span(row, time and (time .. " ") or "  •   ", "Plan")
-      text = rest or text
-    elseif item.kind == "task" or item.kind == "done" then
-      rec.checkbox = #row.text + 1
-      span(row, item.kind == "done" and "[x]" or "[ ]", item.kind == "done" and "Dim" or "Todo")
-      span(row, rec.day == a.day and a.page == "day" and "   " or "  ")
-    end
-    local column = api.nvim_strwidth(row.text)
-    snippet(row, text, width - column - 2, query, item.kind == "done" and "Done" or nil)
-    rec.length = api.nvim_strwidth(row.text)
-    if rec.checkbox or a.page == "archive" then
-      span(row, string.rep(" ", math.max(0, width - rec.length)))
-    end
-    if item.subnotes and not a.query then
-      for _, note in ipairs(item.subnotes) do
-        local indent = math.min(column + 3 * (note.depth - 1), math.max(2, width - 9))
-        entry({ day = rec.day, item = note, indent = indent })
-      end
-    end
-  end
-  if data.selected then
-    for _, rec in ipairs(data.selected) do
-      entry(rec)
-    end
-  end
-  if data.count == 0 then
-    span(line(rows), ui.clip(data.empty, width - 3), "Muted")
-    link(line(rows), "Esc", "Back to agenda")
-  elseif a.page == "day" and #data.selected == 0 then
-    if a.wide and data.empty_day then
-      local function capture(key, label, hint)
-        local row = line(rows)
-        span(row, key, "Key", key)
-        span(row, "  " .. label, "Title", key)
-        span(line(rows, 5), hint, "Muted", key)
-        line(rows, 0)
-      end
-      capture("a", "Add a task", "Enter starts the next task.")
-      capture("p", "Set aside time", "Try 14:30 Design review.")
-      capture("L", "Write a log entry", "The time is added for you.")
-      local row = line(rows)
-      span(row, "Ctrl-G", "Stroke")
-      span(row, " saves and returns here.", "Muted")
-    else
-      span(line(rows), "No tasks or plans.", "Muted")
-      local row = line(rows)
-      link(row, "a", "Add task")
-      span(row, "  ")
-      link(row, "p", "Plan")
-      if width >= 34 then
-        span(row, "  ")
-        link(row, "L", "Write log")
-      end
-    end
-  end
-  for _, section in ipairs(data.sections or {}) do
-    if #section.items > 0 then
-      if #rows > 2 then
-        line(rows, 0)
-      end
-      local row = line(rows)
-      span(row, section.title, "Title")
-      span(row, "  " .. #section.items, section.group)
-      for _, rec in ipairs(section.items) do
-        entry(rec)
-      end
-    end
-  end
-  return rows
-end
-
-local function reschedule(a, width)
-  local rows = {}
-  span(line(rows), " MOVE TASK ", "Marker")
-  line(rows, 0)
-  span(line(rows), ui.clip(a.moving.text, width - 4), "Title")
-  line(rows, 0)
-  span(line(rows), "From   " .. a.moving.source, "Muted")
-  local destination = line(rows)
-  span(destination, "To     ", "Key")
-  local date = os.date(width < 32 and "%d %b %Y" or "%a, %d %B %Y", dates.time(a.day))
-  span(destination, date, "Title")
-  local scheduled = {}
-  for _, item in ipairs(a.days[a.day] and a.days[a.day].items or {}) do
-    if item.kind == "task" or item.kind == "plan" then
-      table.insert(scheduled, item)
-    end
-  end
-  line(rows, 0)
-  local row = line(rows)
-  link(row, "Enter", "Move")
-  span(row, "  ")
-  link(row, "Esc", width < 24 and "Back" or "Cancel")
-  line(rows, 0)
-  if #scheduled == 0 then
-    span(line(rows), "Nothing planned.", "Muted")
-  else
-    span(line(rows), "Already planned", "Title")
-    for i = 1, math.min(#scheduled, 5) do
-      local item = scheduled[i]
-      local task = item.kind == "task"
-      local preview = line(rows)
-      span(preview, task and "[ ]  " or " •   ", task and "Todo" or "Plan")
-      span(preview, ui.clip(item.text:gsub("\t", "  "), width - 9), "Muted")
-    end
-    if #scheduled > 5 then
-      span(line(rows), "+" .. (#scheduled - 5) .. " more", "Muted")
-    end
-  end
-  return rows
-end
-
-local function calendar(a, width)
-  local rows = {}
-  local first = a.day:sub(1, 8) .. "01"
-  local time = dates.time(first)
-  local lead = (os.date("*t", time).wday + 5) % 7
-  local today = a.today
-  local tight = width < 30
-  local short = api.nvim_win_get_height(0) < 25
-  local pad = tight and 1 or a.wide and 3 or 2
-  local row = line(rows, pad)
-  local month = os.date(tight and "%b %Y" or "%B %Y", time)
-  span(row, month, "Title")
-  align(row, math.min(width - 8, tight and 14 or 23))
-  span(row, " ‹ ", "Key", "[")
-  span(row, "  ")
-  span(row, " › ", "Key", "]")
-  if a.wide then
-    line(rows, 0)
-  end
-  span(line(rows, pad), tight and "Mo Tu We Th Fr Sa Su" or "Mo  Tu  We  Th  Fr  Sa  Su", "Muted")
-  local compact = not a.wide and api.nvim_win_get_height(0) < 22
-  local week_of_day = math.floor((tonumber(a.day:sub(9)) - 1 + lead) / 7)
-  for week = compact and week_of_day or 0, compact and week_of_day or 5 do
-    row = line(rows, tight and 1 or pad - 1)
-    for col = 0, 6 do
-      local day = dates.shift(first, week * 7 + col - lead)
-      local note = a.days[day]
-      local group
-      if day == a.day then
-        group = "Day"
-        row.selected = #row.text
-      elseif day == today then
-        group = "Today"
-      elseif day:sub(1, 7) ~= a.day:sub(1, 7) then
-        group = "Dim"
-      elseif note then
-        group = "Title"
-      end
-      local mark = " "
-      if note then
-        for _, item in ipairs(note.items) do
-          if item.kind ~= "done" then
-            mark = "·"
-            break
-          end
-        end
-      end
-      span(row, string.format(tight and "%2d" or " %2d", tonumber(day:sub(-2))), group, day)
-      span(row, mark, group == "Day" and "Day" or "Mark", day)
-    end
-  end
-  if a.wide then
-    local function pair(key1, label1, key2, label2)
-      local r = line(rows, pad)
-      link(r, key1, label1)
-      align(r, 18)
-      link(r, key2, label2)
-    end
-    local function section(title)
-      if not short then
-        line(rows, 0)
-      end
-      local r = line(rows, pad)
-      span(r, title, "Title")
-      span(r, "  " .. string.rep("─", 25 - #title), "Rule")
-    end
-    line(rows, 0)
-    if not short then
-      row = line(rows, pad)
-      span(row, "· ", "Mark")
-      span(row, "Open task or plan", "Muted")
-    end
-    if a.moving then
-      section("Choose date")
-      pair("t", "Today", "g", "Go to date")
-      pair("[", "Prev month", "]", "Next month")
-    else
-      section("Capture")
-      pair("a", "Add task", "p", "Add plan")
-      pair("L", "Write log", "o", "Open note")
-      section("Jump")
-      pair("t", "Today", "g", "Go to date")
-      pair("H", "Recent logs", "r", "Refresh")
-      section("Journal")
-      pair("P", "Projects", "+", "New project")
-    end
-  elseif not a.moving then
-    row = line(rows, pad)
-    link(row, "a", "task")
-    span(row, "  ")
-    link(row, "L", "log")
-    span(row, "  ")
-    link(row, "p", "plan")
-    if not tight then
-      span(row, "  ")
-      link(row, "o", "day")
-    end
-    row = line(rows, pad)
-    link(row, "P", "Projects")
-    align(row, tight and 13 or math.min(18, width - 13))
-    link(row, "+", tight and "New" or "New project")
-  end
-  if not a.moving and a.scope.target then
-    row = line(rows, pad)
-    link(row, "s", "Switch to")
-    local name = a.scope.project and "global" or a.scope.target.name
-    span(row, " " .. ui.clip(name, width - api.nvim_strwidth(row.text) - pad), "Key", "s")
-  end
-  if not a.wide then
-    line(rows, 0)
-  end
-  return rows
-end
-
-local function help(a, width)
-  local left, right = {}, {}
-  local rows = left
-  local function heading(text)
-    if #rows > 0 then
-      line(rows, 0)
-    end
-    span(line(rows), text, "Title")
-  end
-  local function key(k, label)
-    local row = line(rows)
-    span(row, k, "Key")
-    local column = math.max(width >= 36 and 13 or 11, api.nvim_strwidth(row.text) + 1)
-    if api.nvim_strwidth(label) + column <= width then
-      align(row, column)
-    else
-      row = line(rows, 3)
-    end
-    span(row, label, "Muted")
-  end
-  heading("Calendar")
-  key("h l / ← →", "Previous / next day")
-  key("j k / ↓ ↑", "Next / prior week")
-  key("[ ]", "Change month")
-  key("t", "Go to today")
-  key("g", "Jump to a date")
-  key("s", "Switch journal")
-  key("P / +", "Projects / create")
-  key("r", "Refresh from disk")
-  heading("Views")
-  key("D / Esc", "Back to day")
-  key("O", "All open tasks")
-  key("A", "Archived tasks")
-  key("/", "Find in journal")
-  heading("Capture")
-  key("a / Enter", "Add a task")
-  key("p", "Plan a time block")
-  key("L", "Write a log entry")
-  key("o", "Open the day")
-  if a.wide then
-    rows = right
-  end
-  heading("Agenda rows")
-  key("Tab", "Calendar / rows")
-  key("j k / ↓ ↑", "Move down / up")
-  key("Space", "Toggle task")
-  key("x", "Archive / restore")
-  key("m", "Move to another day")
-  key("u", "Undo last action")
-  key("Enter", "Open source line")
-  key("e", "Edit at end of line")
-  key("H", "Recent logs")
-  key("G", "Last entry")
-  key("?", "Keyboard shortcuts")
-  key("q", "Close the agenda")
-  heading("Daily notes")
-  key("Ctrl-S", "Save in place")
-  key("Ctrl-G", "Save and see agenda")
-  key("Shift-Enter", "Next plan item")
-  if a.scope.standalone then
-    key("Ctrl-P", "Save and switch")
-    key("Esc", "Stop editing / back")
-  end
-  key(a.scope.close_key or "Esc q", "Save and close")
-  key(":SaveCopy", "Keep a draft copy")
-  return left, right
-end
 
 local function mark(ns_id, row, start, stop, group, priority)
   api.nvim_buf_set_extmark(0, ns_id, row - 1, start, {
@@ -510,6 +44,17 @@ local function actions(rec, width)
   })
 end
 
+-- The selected row can be a nested plan line or have a clipped journal
+-- column. Show the source alongside the shortcuts even after scrolling.
+local function selection_footer(a, rec, ...)
+  if not a.snapshot.mixed then
+    return ui.footer(...)
+  end
+  local width = a.scope.standalone and a.width or api.nvim_win_get_width(0)
+  local name = content.journal_name(rec.journal, math.floor(width / 2))
+  ui.footer_for(name, ...)
+end
+
 function M.focus(a)
   api.nvim_buf_clear_namespace(0, focus_ns, 0, -1)
   local rec = a.entries[a.index]
@@ -532,17 +77,22 @@ function M.focus(a)
       virt_text_pos = "overlay",
       hl_mode = "combine",
     })
-    if rec.checkbox or a.page == "archive" then
+    -- At this width the action overlay would obscure the task itself.
+    if (rec.checkbox or a.page == "archive") and (not a.snapshot.mixed or a.width >= 26) then
       actions(rec, a.width)
     end
     if a.page == "archive" then
-      ui.footer(
+      selection_footer(
+        a,
+        rec,
         "  ↑ ↓ select   x restore   Enter open   Esc back   ? help",
         " x restore   Enter open   Esc back ",
         " x restore  Esc back "
       )
     elseif rec.checkbox then
-      ui.footer(
+      selection_footer(
+        a,
+        rec,
         "  ↑ ↓ select  Space toggle  e edit  m move  x archive  Enter open  Esc back",
         "  Space toggle  e edit  m move  x archive  Enter open  Esc back",
         "  Space done  e edit  m move  x archive  Enter open  Esc back",
@@ -551,7 +101,9 @@ function M.focus(a)
         " Space  m  x  Esc "
       )
     else
-      ui.footer(
+      selection_footer(
+        a,
+        rec,
         "  ↑ ↓ select   Enter open   e edit   Esc back   ? help",
         " Enter open  e edit  Esc back ",
         " Enter open  Esc back "
@@ -615,7 +167,8 @@ end
 
 local function padded(row, width)
   local text = row and row.text or ""
-  return text .. string.rep(" ", math.max(0, width - api.nvim_strwidth(text)))
+  local length = row and row.entry and row.entry.length or api.nvim_strwidth(text)
+  return text .. string.rep(" ", math.max(0, width - length))
 end
 
 -- Keep only the calendar and column offsets for scrolling. The agenda rows
@@ -670,17 +223,19 @@ function M.draw(a)
     end
     span(line(header), " SHORTCUTS ", "Marker")
     line(header, 0)
-    rows, side = help(a, left)
+    rows, side = layout.help(a, left)
   else
     if a.moving then
-      span(line(header), ui.clip(a.scope.label, left - 3), "Title")
+      local source = a.snapshot.mixed and content.journal_name(a.moving.journal, left - 4)
+        or ui.clip(a.scope.label, left - 3)
+      span(line(header), source, "Title")
       line(header, 0)
-      rows = reschedule(a, left)
+      rows = content.reschedule(a, left)
     else
-      header = navigation(a, left)
-      rows = entries(a, left)
+      header = layout.navigation(a, left)
+      rows = content.entries(a, left)
     end
-    side = calendar(a, a.wide and panel or width)
+    side = layout.calendar(a, a.wide and panel or width)
   end
   local height = api.nvim_win_get_height(0)
   local top = #header

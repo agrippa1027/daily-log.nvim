@@ -3,22 +3,22 @@ local dates = require("daily-log.dates")
 local ui = require("daily-log.ui")
 local notes = require("daily-log.notes")
 local view = require("daily-log.agenda_view")
+local Snapshot = require("daily-log.snapshot")
+local cursor = require("daily-log.agenda_cursor")
 local M = {}
 
-local function sorted_dates(days)
-  local result = vim.tbl_keys(days)
-  table.sort(result)
-  return result
-end
-
-function M.open(scope, day, show, edit, origin, last_change)
-  local a = { day = day, index = 0, page = "day", scope = scope, undo = last_change }
-  local function load()
-    a.days = notes.agenda(scope.dir, scope.repo)
-    a.dates = sorted_dates(a.days)
-  end
-  load()
-  local buf = show(scope, { "" }, false, "Agenda")
+function M.open(scope, day, show, edit, resume)
+  local a = {
+    day = day,
+    index = 0,
+    page = "day",
+    scope = scope,
+    undo = resume and resume.undo,
+    snapshot = Snapshot.load(scope, resume),
+  }
+  local label = a.snapshot.mixed and "Global · All projects" or scope.label
+  local buf = show(scope, { "" }, false, "Agenda", label)
+  a.buf = buf
   vim.bo.filetype = "dailylogagenda"
   -- Compiled mapping callbacks can outlive the buffer. Release the journal.
   api.nvim_create_autocmd("BufWipeout", {
@@ -48,119 +48,42 @@ function M.open(scope, day, show, edit, origin, last_change)
     end,
   })
 
-  -- A search or native motion may move the cursor before CursorMoved fires.
-  -- Resolve every action from the visible row, including the pane in wide mode.
-  local function index_at(row, col)
-    local index = a.by_row[row]
-    if index and (not a.wide or col < a.entries[index].stop) then
-      return index
-    end
-    return 0
-  end
-  local function sync()
-    if a.help or api.nvim_get_current_buf() ~= buf then
-      return
-    end
-    local index = index_at(unpack(api.nvim_win_get_cursor(0)))
-    if index ~= a.index then
-      a.index = index
-      view.focus(a)
-    end
-  end
-  api.nvim_create_autocmd("CursorMoved", { buffer = buf, callback = sync })
-  local function focus(index)
-    local rec = a.entries[index]
-    if not rec and a.index > 0 then
-      a.previous = a.index
-    end
-    a.index = rec and index or 0
-    if not rec and a.pin then
-      a.pin(1)
-    end
-    api.nvim_win_set_cursor(0, rec and { rec.row, (rec.indent or 2) - 1 } or a.cursor)
-    if not rec then
-      vim.fn.winrestview({ topline = 1 })
-    end
-    view.focus(a)
-  end
-  local function location()
-    local rec = a.entries[a.index]
-    return {
-      agenda = a.day,
-      page = a.page,
-      query = a.query,
-      back = a.back,
-      source = rec and rec.day,
-      line = rec and rec.item.line,
-      revision = rec and a.days[rec.day].revision,
-      kind = rec and rec.item.kind,
-      text = rec and rec.item.text,
-    }
-  end
-  local function restore(pos, strict)
-    a.day, a.page, a.query, a.back = pos.agenda, pos.page, pos.query, pos.back
-    a.index, a.previous, a.moving = 0, nil, nil
-    view.draw(a)
-    if not pos.source then
-      return
-    end
-    if pos.first then
-      if a.days[pos.source] and a.days[pos.source].revision == pos.revision then
-        for i = #a.entries, 1, -1 do
-          local rec = a.entries[i]
-          if rec.day == pos.source and rec.item.line >= pos.first and rec.item.line <= pos.line then
-            focus(i)
-            return
-          end
-        end
-      end
-      return
-    end
-    -- A checkbox changes kind when completed. After an external insert,
-    -- prefer the same text over a new item that inherited the line number.
-    local nearest, distance, same_line
-    for i, rec in ipairs(a.entries) do
-      local item = rec.item
-      if
-        rec.day == pos.source
-        and (item.kind == pos.kind or rec.checkbox and (pos.kind == "task" or pos.kind == "done"))
-      then
-        local delta = math.abs(item.line - pos.line)
-        if delta == 0 then
-          same_line = i
-        end
-        if item.text == pos.text and (not distance or delta < distance) then
-          nearest, distance = i, delta
-        end
-      end
-    end
-    focus(strict and (nearest or 0) or same_line or nearest or 0)
+  api.nvim_create_autocmd("CursorMoved", {
+    buffer = buf,
+    callback = function()
+      cursor.sync(a)
+    end,
+  })
+
+  local function open_note(mode, entry)
+    edit(scope, mode, entry and entry.source or a.day, entry, a.snapshot)
   end
   local function choose(date, moving)
     assert(dates.time(date), "Choose a date within the supported range.")
     a.moving = moving or a.moving
     a.day, a.index, a.previous = date, 0, nil
     if not a.moving then
-      a.page, a.query, a.back = "day", nil, nil
+      a.page, a.query, a.back, a.include_done = "day", nil, nil, nil
     end
     view.draw(a)
   end
-  local function page(name, query)
+  local function page(name, query, include_done)
     if name == "day" or (a.page == name and not query) then
       if a.back then
-        restore(a.back)
+        cursor.restore(a, a.back)
       else
-        focus(0)
+        cursor.focus(a, 0)
       end
       return
     end
-    a.back = a.back or location()
+    a.back = a.back or cursor.location(a)
+    a.include_done = include_done
     a.page, a.query, a.index, a.previous = name, query, 1, nil
     view.draw(a)
   end
   local function move(step)
     if a.index > 0 and math.abs(step) == 7 then
-      focus(math.max(1, math.min(#a.entries, a.index + step / 7)))
+      cursor.focus(a, math.max(1, math.min(#a.entries, a.index + step / 7)))
     else
       choose(dates.shift(a.day, step))
     end
@@ -169,28 +92,33 @@ function M.open(scope, day, show, edit, origin, last_change)
     local rec = a.entries[a.index]
     if rec and rec.checkbox then
       local today = dates.resolve()
-      choose(rec.day < today and today or dates.shift(rec.day, 1), location())
+      choose(rec.day < today and today or dates.shift(rec.day, 1), cursor.location(a))
     end
   end
   local function enter()
     if a.moving then
       local pos = a.moving
-      local token, line = notes.move(scope.dir, scope.repo, a.days, pos.source, pos.line, a.day)
-      a.undo = { token = token, pos = pos, message = "Moved to " .. a.day }
-      a.dates = sorted_dates(a.days)
-      restore({ page = "day", agenda = a.day, source = a.day, line = line, kind = pos.kind })
+      local token, line = a.snapshot:move(pos, a.day)
+      a.undo = { token = token, pos = pos, destination = a.day, message = "Moved to " .. a.day }
+      cursor.restore(a, {
+        page = "day",
+        agenda = a.day,
+        source = a.day,
+        journal = pos.journal,
+        line = line,
+        kind = pos.kind,
+      })
     elseif a.index > 0 then
-      local entry = location()
-      edit(scope, "read", entry.source, entry)
+      open_note("read", a.snapshot:entry(cursor.location(a)))
     else
-      edit(scope, "todo", a.day)
+      open_note("todo")
     end
   end
   local function change(action, message)
     local rec = a.entries[a.index]
     if rec and (rec.checkbox or action == notes.archive and a.page == "archive") then
-      local pos = location()
-      local token = action(a.days[rec.day], rec.item.line)
+      local pos = cursor.location(a)
+      local token = a.snapshot:change(pos, action)
       a.undo = { token = token, pos = pos, message = message }
       view.draw(a)
     end
@@ -206,13 +134,10 @@ function M.open(scope, day, show, edit, origin, last_change)
   end
   local function undo()
     if a.undo then
-      local pos, token = a.undo.pos, a.undo.token
-      notes.undo(token, a.days)
-      if #token == 2 then
-        a.dates = sorted_dates(a.days)
-      end
+      local pos = a.undo.pos
+      a.snapshot:undo(a.undo)
       a.undo = nil
-      restore(pos)
+      cursor.restore(a, pos)
     end
   end
   local function help()
@@ -239,7 +164,7 @@ function M.open(scope, day, show, edit, origin, last_change)
         end
         return
       end
-      sync()
+      cursor.sync(a)
       actions[key]()
     end, desc)
   end
@@ -273,25 +198,23 @@ function M.open(scope, day, show, edit, origin, last_change)
     end
   end, true)
   map("r", "Refresh from disk", function()
-    local dir, label = scope.dir, scope.label
+    local dir = scope.dir
     scope.refresh()
     if scope.unavailable then
       scope.pick(a.day, nil, scope.target)
-    elseif scope.dir ~= dir or scope.label ~= label then
-      M.open(scope, a.day, show, edit, scope.dir == dir and location() or nil)
     else
-      local pos = location()
-      load()
-      restore(pos, true)
+      local refresh = scope.dir == dir
+        and { origin = cursor.location(a), strict = true, undo = a.undo }
+      M.open(scope, a.day, show, edit, refresh)
     end
   end)
   map("s", "Switch journal", function()
     scope.switch(a.day)
   end)
   map("P", "Choose project", function()
-    local pos, change = location(), a.undo
+    local pos, last_change = cursor.location(a), a.undo
     scope.pick(pos.agenda, function()
-      M.open(scope, pos.agenda, show, edit, pos, change)
+      M.open(scope, pos.agenda, show, edit, { origin = pos, undo = last_change })
     end)
   end)
   map("<C-p>", "Choose project", actions.P)
@@ -303,24 +226,24 @@ function M.open(scope, day, show, edit, origin, last_change)
       page("day")
     end
     if a.history then
-      focus(a.history)
+      cursor.focus(a, a.history)
     end
   end)
   map("G", "Last entry", function()
     if vim.v.count > 0 then
       vim.cmd("normal! " .. vim.v.count .. "G0")
-      sync()
+      cursor.sync(a)
     else
-      focus(#a.entries)
+      cursor.focus(a, #a.entries)
     end
   end)
   for key, mode in pairs({ a = "todo", p = "plan", L = "capture", o = "latest" }) do
     map(key, "Open " .. mode, function()
-      edit(scope, mode, a.day)
+      open_note(mode)
     end)
   end
   map("<Tab>", "Switch calendar and agenda", function()
-    focus(a.index > 0 and 0 or math.min(a.previous or 1, #a.entries))
+    cursor.focus(a, a.index > 0 and 0 or math.min(a.previous or 1, #a.entries))
   end)
   map("<CR>", "Open entry or add task", enter, true)
   map("e", "Edit selected entry", function()
@@ -339,11 +262,32 @@ function M.open(scope, day, show, edit, origin, last_change)
   map("A", "Show or hide archived tasks", function()
     page("archive")
   end)
+  local function completed()
+    if a.page ~= "open" then
+      page("open", nil, true)
+    else
+      local pos = cursor.location(a)
+      pos.include_done = not pos.include_done
+      cursor.restore(a, pos)
+      if a.index == 0 and #a.entries > 0 then
+        cursor.focus(a, 1)
+      end
+    end
+  end
+  map("C", "Include or hide completed tasks", completed)
   map("O", "Show all open tasks", function()
-    page("open")
+    if a.page == "open" and a.include_done then
+      completed()
+    else
+      page("open")
+    end
   end)
-  map("/", "Find in journal", function()
-    local query = vim.trim(vim.fn.input("Find in journal: ")):gsub("%c", " ")
+  map("T", "Show or hide the log timeline", function()
+    page("timeline")
+  end)
+  map("/", "Find in notes", function()
+    local prompt = a.snapshot.mixed and "Find in all notes: " or "Find in journal: "
+    local query = vim.trim(vim.fn.input(prompt)):gsub("%c", " ")
     if query ~= "" then
       page("find", query)
     end
@@ -353,11 +297,11 @@ function M.open(scope, day, show, edit, origin, last_change)
     if a.help then
       help()
     elseif a.moving then
-      restore(a.moving)
+      cursor.restore(a, a.moving)
     elseif a.page ~= "day" then
       page("day")
     else
-      focus(0)
+      cursor.focus(a, 0)
     end
   end, true)
   actions.Esc, actions.Enter = actions["<Esc>"], actions["<CR>"]
@@ -375,7 +319,7 @@ function M.open(scope, day, show, edit, origin, last_change)
     clicked = nil
     if double then
       if prior and prior == a.day and not a.moving then
-        edit(scope, "todo", a.day)
+        open_note("todo")
       elseif prior and prior == a.entries[a.index] then
         enter()
       end
@@ -392,14 +336,14 @@ function M.open(scope, day, show, edit, origin, last_change)
         return
       end
     end
-    local index = index_at(pos.line, col)
+    local index = cursor.index_at(a, pos.line, col)
     local rec = a.entries[index]
     if not rec then
       return
     end
     local selected = a.index == index
     local cell = pos.wincol or api.nvim_strwidth(vim.fn.getline(pos.line):sub(1, col)) + 1
-    focus(index)
+    cursor.focus(a, index)
     if selected and rec.archive_col and cell >= rec.archive_col and cell <= a.width - 2 then
       archive_task()
     elseif selected and rec.move_col and cell >= rec.move_col and cell < rec.archive_col - 1 then
@@ -414,8 +358,8 @@ function M.open(scope, day, show, edit, origin, last_change)
   map("<2-LeftMouse>", "Add task or open entry", function()
     click(true)
   end)
-  if origin then
-    restore(origin)
+  if resume and resume.origin then
+    cursor.restore(a, resume.origin, resume.strict)
   else
     view.draw(a)
   end

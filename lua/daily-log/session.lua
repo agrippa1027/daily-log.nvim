@@ -102,18 +102,46 @@ local function show(scope, lines, writable, caption, label)
   return buf
 end
 
-local function edit(scope, mode, day, entry)
-  local note = notes.draft(scope.dir, mode, day, entry, scope.repo)
+-- A project row opened from Global borrows the project's editor and buffer
+-- identity. The agenda, picker, and standalone launch preference stay global.
+local function editor_scope(scope, entry)
+  local journal = entry and entry.journal
+  if scope.project or not journal or journal.id == "global" then
+    return scope
+  end
+  return vim.tbl_extend("force", scope, {
+    dir = journal.dir,
+    repo = journal.repo,
+    project = true,
+    target = journal,
+    label = "Project · " .. journal.name .. (journal.suffix and " · " .. journal.suffix or ""),
+  })
+end
+
+local function edit(scope, mode, day, entry, snapshot)
+  local owner = editor_scope(scope, entry)
+  local note = notes.draft(owner.dir, mode, day, entry, owner.repo)
   local action = ({ capture = "New entry", todo = "New task", plan = "New plan" })[mode]
-  local b = show(scope, note.lines, true, action and action .. "   " .. day or day)
+  local b = show(owner, note.lines, true, action and action .. "   " .. day or day)
   editor = note
   note.buf, note.tick = b, api.nvim_buf_get_changedtick(b)
-  local prefix = scope.project and "projects/" .. scope.target.id .. "/" or ""
+  if snapshot then
+    -- Closing a float outside our mappings leaves a recoverable hidden draft.
+    -- Retain that one note without keeping the other journals alive.
+    api.nvim_create_autocmd("BufWinLeave", {
+      buffer = b,
+      once = true,
+      callback = function()
+        snapshot = nil
+      end,
+    })
+  end
+  local prefix = owner.project and "projects/" .. owner.target.id .. "/" or ""
   api.nvim_buf_set_name(b, "daily-log://" .. prefix .. day .. ".md")
   vim.bo[b].filetype = "dailylog"
   vim.bo[b].comments = ""
   vim.bo[b].formatoptions = "j"
-  note_view.setup(note, mode, scope)
+  note_view.setup(note, mode, owner)
   note_view.show(note)
   editing.bind(b, mode, function()
     assert(editor == note, "This draft is no longer active")
@@ -153,13 +181,14 @@ local function edit(scope, mode, day, entry)
         revision = note.revision,
       }
     end
-    require("daily-log.calendar").open(
-      scope,
-      entry and entry.agenda or day,
-      show,
-      edit,
-      original == scope.dir and origin or nil
-    )
+    local resume = original == scope.dir
+      and {
+        origin = origin,
+        snapshot = snapshot,
+        day = day,
+        journal = entry and entry.journal,
+      }
+    require("daily-log.calendar").open(scope, entry and entry.agenda or day, show, edit, resume)
   end
   ui.bind("n", "<C-g>", back_to_agenda, "Save and open agenda")
   -- Leave insert mode before changing buffers. Otherwise Neovim moves
@@ -193,7 +222,7 @@ end
 -- Only an explicit selection should change the launcher's persisted choice.
 local function refresh(scope)
   if scope.source then
-    scope.folder = journals.for_folder(scope.root, scope.source)
+    scope.folder = journals.for_folder(scope.root, scope.source, not scope.project)
   end
   local target = scope.target
   if target and target.manual then

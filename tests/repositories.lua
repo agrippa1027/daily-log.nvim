@@ -152,7 +152,8 @@ test.run("Repository binding", function()
     press("<CR>")
     repair_picker()
     press("<Esc>")
-    assert(not vim.b.daily_log and journals.selected(dir).id == project.id)
+    local selected = journals.selected(dir)
+    assert(not vim.b.daily_log and selected and selected.id == project.id)
   end
 
   -- Choosing Global is explicit. Selecting a broken project cannot undo it.

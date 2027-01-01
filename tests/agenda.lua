@@ -34,7 +34,7 @@ local function first_project()
   assert(vim.fn.search("Private task", "nw") > 0)
   keys("s")
   assert(not vim.b.daily_log_project and not vim.uv.fs_stat(journal .. day))
-  assert(vim.fn.search("Private task", "nw") == 0, "Project task appeared globally")
+  assert(vim.fn.search("My app.*Private task", "nw") > 0, "Missing folder task in Global")
   keys("q")
 end
 
@@ -238,9 +238,15 @@ test.run("Agenda", function()
 
   for _, columns in ipairs({ 68, 100 }) do
     vim.o.columns = columns
+    -- Both journals use the same fixture. Start fresh so a previous width's
+    -- project rows cannot match a native Vim search in the global agenda.
+    require("daily-log").setup({ dir = dir .. "/Rows-" .. columns })
     check_rows("Agenda", columns == 100)
     check_rows("ProjectAgenda", columns == 100)
   end
+  journal = dir .. "/Plans"
+  vim.fn.mkdir(journal, "p")
+  require("daily-log").setup({ dir = journal })
   check_subnotes()
   check_layout()
 end)

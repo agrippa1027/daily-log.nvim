@@ -39,7 +39,8 @@ end
 -- the preceding typed characters have reached the buffer.
 local function enter(prefix)
   local line = api.nvim_get_current_line()
-  local row, col = unpack(api.nvim_win_get_cursor(0))
+  local cursor = api.nvim_win_get_cursor(0)
+  local row, col = cursor[1], cursor[2]
   local keys = "<CR>"
   local task = line:match("^%- %[[ xX]%] %S")
   local plan = line:match("^%- %S") and not task

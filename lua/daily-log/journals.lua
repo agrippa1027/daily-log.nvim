@@ -23,8 +23,12 @@ local function id_for(name, attempt)
   return "manual-" .. projects.slug(key) .. "-" .. vim.fn.sha256(seed):sub(1, 16)
 end
 
-local function read(path)
-  if (uv.fs_lstat(path) or {}).type == "file" then
+local function read(path, default)
+  local stat = uv.fs_lstat(path)
+  if not stat then
+    return default
+  end
+  if stat.type == "file" then
     local ok, lines = pcall(vim.fn.readfile, path, "", 2)
     if ok and #lines == 1 and valid(lines[1]) then
       return lines[1]
@@ -51,7 +55,7 @@ end
 
 -- The store owns the project ID and private metadata. Only the directory
 -- used for dated notes changes when a project is bound to a repository.
-local function metadata(record, repo)
+local function metadata(record, repo, fallback_name)
   local stat = uv.fs_lstat(record.store)
   if not stat then
     return record.root and record or nil
@@ -72,7 +76,7 @@ local function metadata(record, repo)
       return nil
     end
   end
-  record.name = read(join(record.store, ".name")) or record.name
+  record.name = read(join(record.store, ".name"), fallback_name) or record.name
   record.archived = uv.fs_lstat(join(record.store, ".archived")) and true or nil
   return record.name and record or nil
 end
@@ -87,7 +91,7 @@ function M.get(dir, id, repo)
   end
 end
 
-function M.folder(dir, record)
+function M.folder(dir, record, optional)
   if type(record.root) ~= "string" or record.root == "" or record.manual then
     error("Invalid project folder.", 0)
   end
@@ -96,10 +100,18 @@ function M.folder(dir, record)
     error("Invalid project folder.", 0)
   end
   local fresh = metadata(folder)
-  if not fresh then
+  if not fresh and not optional then
     error("Invalid project directory.", 0)
   end
   return fresh
+end
+
+local function matches(fresh, record)
+  return fresh.dir == record.dir
+    and fresh.store == record.store
+    and fresh.repo == record.repo
+    and fresh.name == record.name
+    and fresh.archived == record.archived
 end
 
 -- Never trust cached paths, names or status from a picker that may be stale.
@@ -110,35 +122,126 @@ local function current(dir, record)
   elseif record.manual then
     fresh = M.get(dir, record.id)
   end
-  if
-    not fresh
-    or fresh.dir ~= record.dir
-    or fresh.store ~= record.store
-    or fresh.name ~= record.name
-    or fresh.archived ~= record.archived
-  then
+  if not fresh or not matches(fresh, record) then
     error("Project changed. Reopen the project list with P.", 0)
   end
   return fresh
 end
 
-local function all(dir, repo)
+local function scan(dir, lookup, hint)
   local result = {}
-  local path = join(dir, "projects")
-  if uv.fs_stat(path) then
-    for id, kind in vim.fs.dir(path) do
-      if kind == "directory" then
-        result[#result + 1] = M.get(dir, id, repo)
+  local handle = uv.fs_scandir(join(dir, "projects"))
+  if handle then
+    for id, kind in uv.fs_scandir_next, handle do
+      -- Some filesystems omit the entry type. metadata() verifies each store.
+      if kind == "directory" or not kind then
+        result[#result + 1] = lookup(dir, id, hint)
       end
     end
   end
   return result
 end
 
+local function all(dir, repo)
+  return scan(dir, M.get, repo)
+end
+
+local function sort_by_name(records)
+  local names = {}
+  for _, record in ipairs(records) do
+    names[record] = vim.fn.tolower(record.name)
+  end
+  table.sort(records, function(a, b)
+    if names[a] == names[b] then
+      return a.id < b.id
+    end
+    return names[a] < names[b]
+  end)
+  return names
+end
+
+-- Older automatic journals store only a slug and a digest. Their notes live
+-- in the store itself. Never infer a checkout path from a directory name.
+local function automatic(dir, id, folder)
+  local slug, digest = id:match("^(.+)%-(%x+)$")
+  if not digest or #digest ~= 12 or projects.slug(slug) ~= slug then
+    return
+  end
+  local store = join(dir, "projects", id)
+  local known = folder and folder.id == id and folder.root and projects.for_root(dir, folder.root)
+  if known and known.id ~= id then
+    return
+  end
+  local name = known and known.name or slug
+  local record = metadata({ id = id, store = store, dir = store }, nil, name)
+  if record and known then
+    record.root = known.root
+  end
+  return record
+end
+
+local function active_source(dir, id, folder)
+  local record = M.get(dir, id) or automatic(dir, id, folder)
+  if
+    not record
+    or record.archived
+    or (record.repo and not pcall(projects.check_repo, record.repo))
+  then
+    return
+  end
+  return record
+end
+
+local function has_stores(dir)
+  return (uv.fs_lstat(join(dir, "projects")) or {}).type == "directory"
+end
+
+-- The global agenda can see historical folders even outside their checkouts.
+-- Keep them out of the picker, where selecting a folder needs its real root.
+function M.sources(dir, folder)
+  if not has_stores(dir) then
+    return {}
+  end
+  local seen = { [uv.fs_realpath(dir) or dir] = true }
+  local result = {}
+  for _, record in ipairs(scan(dir, active_source, folder)) do
+    if not seen[record.dir] then
+      seen[record.dir] = true
+      result[#result + 1] = record
+    end
+  end
+  local names = sort_by_name(result)
+  local used = {}
+  for i, record in ipairs(result) do
+    local name = names[record]
+    if name == "global" or name == names[result[i - 1]] or name == names[result[i + 1]] then
+      local suffix = record.id:sub(-4)
+      if used[name .. suffix] then
+        suffix = record.id:match("(%x+)$")
+      end
+      record.suffix = suffix
+      used[name .. suffix] = true
+    end
+  end
+  return result
+end
+
+-- Recheck just the selected store before acting on a row in a stale agenda.
+function M.source(dir, record, direct)
+  -- An explicitly opened project may live under a linked projects directory.
+  -- Global discovery never follows that link.
+  local fresh = (direct or has_stores(dir)) and active_source(dir, record.id, record)
+  if not fresh or not matches(fresh, record) then
+    error("Project changed. Refresh the agenda with r.", 0)
+  end
+  fresh.suffix = record.suffix
+  return fresh
+end
+
 -- An explicit binding takes precedence over the automatic folder journal.
 -- The original folder journal remains available when the binding is removed.
-function M.for_folder(dir, folder)
-  return all(dir, folder.root)[1] or M.folder(dir, folder)
+function M.for_folder(dir, folder, optional)
+  return all(dir, folder.root)[1] or M.folder(dir, folder, optional)
 end
 
 local function repository(dir, path, except)
@@ -247,9 +350,7 @@ function M.list(dir, archived)
   local result = vim.tbl_filter(function(record)
     return (record.archived == true) == (archived == true)
   end, records)
-  table.sort(result, function(a, b)
-    return vim.fn.tolower(a.name) < vim.fn.tolower(b.name)
-  end)
+  sort_by_name(result)
   -- Include the archive count for the picker without scanning the disk twice.
   return result, archived and #result or #records - #result
 end
